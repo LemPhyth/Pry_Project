@@ -94,7 +94,7 @@ public sealed class TestFixtureTeardownLockTests : IAsyncLifetime
     [Fact]
     public void The_migrated_fixture_shuts_its_store_down_through_the_single_teardown_door()
     {
-        var source = Read("tests", "Pry.Api.Tests", "ExpressionDrainChannelTests.cs");
+        var source = Read("tests", "Pry.Api.Tests", "StickerContentLengthGuardTests.cs");
         Assert.Equal(1, Occurrences(source, "SqliteTestPools.ClearAndDeleteRoot("));
         // 绕过收尾口自己删目录＝回到没有等窗口的旧形状。
         Assert.Equal(0, Occurrences(source, "Directory.Delete("));

@@ -41,8 +41,8 @@ public sealed class ResourceLimitLedgerCoverageTests
     {
         var constants = LimitConstants();
         var rows = LedgerRows();
-        // 扫描面自证：读到 0 个常量的扫描门永远绿。登记当刻的真实读数是 18 个。
-        Assert.True(constants.Count >= 18, $"只扫到 {constants.Count} 个限额常量，扫描面或声明形状变了，" +
+        // 扫描面自证：读到 0 个常量的扫描门永远绿。HDS-010 退役 CharacterIntelligenceGateway（2 项）后剩 16 个。
+        Assert.True(constants.Count >= 16, $"只扫到 {constants.Count} 个限额常量，扫描面或声明形状变了，" +
                                           "本门禁的结论无效。");
         Assert.True(rows.Count >= constants.Count, $"总盘只有 {rows.Count} 行，扫到的限额常量有 {constants.Count} 个，" +
                                                   "表被删薄了，本门禁的结论无效。");
@@ -113,13 +113,13 @@ public sealed class ResourceLimitLedgerCoverageTests
         // 反向半条（先跑，免得探针把"什么都红"当成有效结论）：真实的两条读数都得是空的。
         Assert.Empty(MissingRows(constants, rows));
         Assert.Empty(UntrustedRows(rows));
-        Assert.Contains(constants, constant => string.Equals(constant.Name, "PendingTurnLimit", StringComparison.Ordinal));
+        Assert.Contains(constants, constant => string.Equals(constant.Name, "MessageContentMaxLength", StringComparison.Ordinal));
 
-        // ① 把表里少写一行这件事喂进判据本体：随机挑一行删掉，那一行守的常量必须变成缺行。
-        var dropped = rows.Single(row => string.Equals(row.Name, "ReceiptLimit", StringComparison.Ordinal));
+        // ① 把表里少写一行这件事喂进判据本体：删掉一行，那一行守的常量必须变成缺行。
+        var dropped = rows.Single(row => string.Equals(row.Name, "DefaultSafetyTokens", StringComparison.Ordinal));
         var withoutThatRow = rows.Where(row => row != dropped).ToList();
         var missing = MissingRows(constants, withoutThatRow);
-        Assert.Contains(missing, problem => problem.Contains("ReceiptLimit", StringComparison.Ordinal));
+        Assert.Contains(missing, problem => problem.Contains("DefaultSafetyTokens", StringComparison.Ordinal));
 
         // ② 新加一把没登记的限额（表里当然没有它）：同样走本体，必须红。
         var invented = constants.Concat([new LimitConstant("ProbeQueueLimit", "src/Pry.Core/Probe.cs", 1)]).ToList();
@@ -133,9 +133,9 @@ public sealed class ResourceLimitLedgerCoverageTests
 
         // ③ 行号漂一格：声明还在，但那一行已经不是它了。
         var drifted = rows.Select(row => row == dropped
-            ? row with { Reference = dropped.Reference.Replace(":51", ":50") }
+            ? row with { Reference = dropped.Reference.Replace(":16", ":15") }
             : row).ToList();
-        Assert.Contains(UntrustedRows(drifted), problem => problem.Contains("ReceiptLimit", StringComparison.Ordinal));
+        Assert.Contains(UntrustedRows(drifted), problem => problem.Contains("DefaultSafetyTokens", StringComparison.Ordinal));
 
         // ④ 表指的文件被搬走：拿一个内嵌假路径的行喂进去。
         Assert.Contains(UntrustedRows([new LedgerRow("GhostLimit", "src/Pry.Core/SweptAway.cs:1")]),
@@ -206,7 +206,7 @@ public sealed class ResourceLimitLedgerCoverageTests
             rows.Add(new LedgerRow(cells[0].Trim('`'), cells[1].Trim('`')));
         }
 
-        Assert.True(rows.Count >= 18, $"{LedgerRelativePath} 只读到 {rows.Count} 行数据，表或扫描形状变了，" +
+        Assert.True(rows.Count >= 16, $"{LedgerRelativePath} 只读到 {rows.Count} 行数据，表或扫描形状变了，" +
                                      "本门禁的结论无效。");
         return rows;
     }

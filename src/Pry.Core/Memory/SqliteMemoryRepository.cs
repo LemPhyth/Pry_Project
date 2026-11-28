@@ -711,7 +711,7 @@ public sealed partial class SqliteMemoryRepository(string databasePath, bool poo
                 outputs.Add(r.GetInt64(0));
                 visible.Add(r.GetString(1));
             }
-        if (outputs.Count > 0 && Pry.Core.TurnTaking.VisibleReply.HasVisibleContent(visible))
+        if (outputs.Count > 0 && visible.Any(x => !string.IsNullOrWhiteSpace(x) && x.Trim() != "……"))
             await RecordCompletedAsync(c, tx, new(scope, conversation, $"plan:{planId}", inputs, outputs), epoch, token);
         await Execute(c, tx, "DELETE FROM memory_turn_sources WHERE plan_id=$p; DELETE FROM memory_turn_deliveries WHERE plan_id=$p", token, ("$p", planId));
     }

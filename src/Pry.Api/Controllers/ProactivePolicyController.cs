@@ -1,20 +1,23 @@
 using Microsoft.AspNetCore.Mvc;
+using Pry.Api.Narrative;
 using Pry.Api.Services;
 using Pry.Contracts;
-using Pry.Api.Narrative;
 
 namespace Pry.Api.Controllers;
 
 [ApiController, Route("api/v1")]
-public sealed class ProactivePolicyController(ProactivePolicyService policies, CompanionActivityService activity,
-    ProactiveScheduler scheduler, NarrativeIntentService intents, ReplyEngineOptions engine) : ControllerBase
+public sealed class ProactivePolicyController(
+    ProactivePolicyService policies,
+    CompanionActivityService activity,
+    NarrativeIntentService intents) : ControllerBase
 {
     [HttpGet("characters/{characterId}/proactive-policy")]
-    public Task<ProactivePolicyResponse> Get(string characterId, CancellationToken token) => policies.GetAsync(characterId, token);
+    public Task<ProactivePolicyResponse> Get(string characterId, CancellationToken token) =>
+        policies.GetAsync(characterId, token);
 
     [HttpGet("characters/{characterId}/proactive-status")]
-    public Task<ProactiveStatusResponse> Status(string characterId, CancellationToken token) => engine.IsNarrator
-        ? intents.GetStatusAsync(characterId,token) : scheduler.GetStatusAsync(characterId, token);
+    public Task<ProactiveStatusResponse> Status(string characterId, CancellationToken token) =>
+        intents.GetStatusAsync(characterId, token);
 
     [HttpPut("characters/{characterId}/proactive-policy")]
     public Task<ProactivePolicyResponse> Save(string characterId, SaveProactivePolicyRequest request,
@@ -26,5 +29,8 @@ public sealed class ProactivePolicyController(ProactivePolicyService policies, C
 
     [HttpDelete("companion/activity/{clientId}")]
     public async Task<IActionResult> Remove(string clientId, CancellationToken token)
-    { await activity.RemoveAsync(clientId, token); return NoContent(); }
+    {
+        await activity.RemoveAsync(clientId, token);
+        return NoContent();
+    }
 }

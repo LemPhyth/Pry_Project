@@ -1,5 +1,25 @@
 # Pry 更新记录
 
+## 0.1.0-rc (release/v4-closure · 2026-11-28)
+
+### Added
+
+- **Narrator v2 正式成为唯一默认回复引擎**：合流 `PRY-START-01` → `PRY-REL-02`（schema v14），移除实验开关、默认数据目录拒启动与旧会话拒继承限制，既有 `memory.db` 原地升级继承。
+- **Narrator 多模态、附件、表情与自然多气泡**：打通原生多模态视觉通道（含统一上下文预算计费）、独立视觉桥接描述（记入 `api_model_calls`）、文档附件（TXT/CSV/DOCX 沿用既有解压/XML 限额）、用户入站表情包解析、纯附件/纯表情回合提交，以及逐字保真自然句界多气泡投递（修复多段到期意图投递围栏）。
+- **在线一致性备份与隔离恢复 UI**：新增 `GET/POST /api/v1/backup{,/create,/verify,/restore}` 契约与后端服务、`PryBackendClient` 长请求封装与错误呈现映射，以及设置页「数据与备份」面板（在线 `VACUUM INTO` 快照、逐文件 SHA-256 核对、全新空隔离目录恢复、默认合并后续遗忘记录）。
+- **本机 DPAPI 加密 API 密钥管理**：新增 `LocalCredentialStore`（Windows CurrentUser DPAPI 加密存于 `<DataDirectory>/credentials.dpapi`，自动排除出备份与 `preferences.json`），在设置页模型库提供带掩码的 API Key 输入与清除。
+- **HDS-010 打包形状门**：新增 `LegacyChainRetirementAssemblyGateTests` 直接扫描编译/发布程序集 PE 元数据，验证 31 个退役旧链类型为 0 命中且 Narrator v2 / `PryMessengerWindow` 正向探针全过。
+
+### Changed & Fixed
+
+- **体验友好化护栏收口（保留全部真实安全/隐私/防注入不变量）**：
+  - 放宽 Narrator 解析与 OpenAI-compatible SSE 兼容（剥离 `<think>` 与 Markdown 围栏、兼容多对引号与标准流结束帧、单次 HTTP 400 可选扩展回退），避免有效回复因微小格式差异整轮失败。
+  - 修复生成中 Stop 卡死与误报 `turn.failed`（取消路径统一归为 `Interrupted`、快速排空、立即展示「正在停止…」）；修复生成期间输入下一句草稿导致前台回复被取消/丢弃，以及表情快发误吞草稿。
+  - 修复新增手工记忆触发全局聊天气泡失忆（改读 `privacy_forget_before`）、单条记忆删除触发全量遗忘、以及编辑角色卡触发历史/认知清零（改为无缝迁移与精确依赖校验）。
+  - 放宽合理后台额度上限（默认 50、上限 1000），将向量检索与主动发话许可解耦，移除瞬时错误导致的表单永久锁定。
+- **HDS-010 旧主链退役**：从生产程序集移除 31 个旧回复链及旧 `MainWindow` 文件与 17 个旧链专属测试文件，保留 `archive/legacy-chain-last-buildable`（`d82cd2d`）历史快照；同步更新 `licenses/THIRD-PARTY-NOTICES.md`、`docs/resource-limit-ledger.md` 与 `docs/legacy-chain-deprecation.md`。版本号升至 `0.1.0`。
+- **已知延期**：本地 1.7B 小模型 JSON 稳定性专项适配留待 `0.1.0` 之后的独立补丁。
+
 ## Unreleased
 
 ### Added

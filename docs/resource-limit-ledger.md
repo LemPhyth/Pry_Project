@@ -42,12 +42,9 @@
 | MinimumInputTokens | `src/Pry.Core/Prompting/ContextBuilder.cs:17` | `512` | 窗口被输出保留占满、输入预算归零甚至为负：整轮一个字都装不下，表现为"她永远不回话" | 有 | `ContextBudgetTests.cs`／`The_raw_equal_output_and_context_window_yields_a_negative_input_budget` ＋ `tests/Pry.Api.Tests/ContextWindowLoadTests.cs`（宿主侧装配真读这一档） |
 | MinimumUsableTokensPerSecond | `src/Pry.Api/Services/ModelPerformancePolicy.cs:9` | `12` | 测出每秒只吐几个 token 还照用大上下文：用户等一句回复等几十秒，且反复重启同一个坏档位 | 有 | `tests/Pry.Api.Tests/ModelPerformancePolicyBoundaryTests.cs`／`The_usable_speed_floor_flags_only_the_open_band_below_twelve`（12.0 判不慢、11.9 判太慢、0 被 `>0` 挡在外面判不慢）与 `The_context_floor_stops_lowering_at_4096_instead_of_driving_the_window_to_zero`（窗口恰为 4096 时 4.5 token/s 判不慢、降档候选链停在 4096 不下到 0）；第二把闸 `ModelProcessRegistry.cs:63` 的 `attemptedProfile.ContextSize>4096` 那半条只在私有 local-llama 起进程路径里跑，无产品接缝测不到，本刀只钉得住 `The_retry_gate_keeps_the_performance_code_lowerable_and_rejects_non_capacity_codes`（`MayTryLowerContext` 白名单含 `context_performance_low`／`memory_allocation_failed`、不含 `process_start_failed`）；远离边界的旧读数 `ApplicationServiceTests.cs`／`Model_performance_policy_only_retries_capacity_and_performance_failures` 仍在册 |
 
-## 三、会话内账本与投递凭据
+## 三、会话内账本与投递凭据（已随 HDS-010 退役）
 
-| 限额名 | 声明点 | 数值 | 防的用户可见后果 | 有没有判据 | 判据 |
-|---|---|---|---|---|---|
-| PendingTurnLimit | `src/Pry.Api/Runtime/CharacterIntelligenceGateway.cs:44` | `8` | 说话前那一问的账没人收（轮次被取消、宿主崩在投递前）时账本无上限地长：后端跑几天后内存一路涨，越用越卡 | **有（本刀新增）** | `tests/Pry.Api.Tests/CharacterIntelligenceLedgerCapBehaviorTests.cs`／`A_turn_past_the_pending_cap_drops_the_oldest_entry_and_keeps_the_newest` |
-| ReceiptLimit | `src/Pry.Api/Runtime/CharacterIntelligenceGateway.cs:51` | `64` | "用户点的这一条出自哪一轮"的凭据本无上限地长；更糟的是它一旦被写成"找不到就归给最近一轮"，她会学错自己说过的话 | **有（本刀新增）** | `CharacterIntelligenceLedgerCapBehaviorTests.cs`／`A_receipt_pushed_out_of_the_window_is_refused_not_guessed`。先前只有 `tests/Pry.App.Tests/ExpressionFeedbackSurfaceTests.cs:101` 那道文本门 |
+原 `CharacterIntelligenceGateway.cs` 的内存账本上限 `PendingTurnLimit`（8）与 `ReceiptLimit`（64）已随 HDS-010 旧主链退役一并移除；Narrator v2 的表达反馈直接持久化在 SQLite `narrative_feedback` 表中，不再维护内存投递凭据窗口。
 
 ## 四、协议日志与留存
 

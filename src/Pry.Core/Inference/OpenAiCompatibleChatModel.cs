@@ -84,13 +84,6 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
                     payload["stream_options"] = new { include_usage = true };
                     addedOptionalExtensions = true;
                 }
-                // llama.cpp's schema grammar can deadlock the final-content phase of reasoning models.
-                // The planning prompt still requests JSON; keep server-side schema enforcement for instruct models.
-                if (options?.StructuredReplyPlan == true && !thinking)
-                {
-                    payload["response_format"] = ReplyPlanResponseFormat.Value;
-                    addedOptionalExtensions = true;
-                }
                 if (options?.StructuredNarrative == true && localLlama && !thinking)
                 {
                     payload["response_format"] = options.NarrativeProposalVersion == 2 ? NarrativeResponseFormatV2 : NarrativeResponseFormat;
@@ -516,45 +509,5 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
         var failure = ModelProviderError.FromException(exception, token.IsCancellationRequested, profile.ModelName);
         return new(failure.Code, failure.SafeMessage, failure.Retryable, failure.RetryAfter,
             $"Provider transport failure ({exception.GetType().Name}).");
-    }
-
-    private static class ReplyPlanResponseFormat
-    {
-        public static readonly object Value = new
-        {
-            type = "json_schema",
-            json_schema = new
-            {
-                name = "reply_plan",
-                strict = true,
-                schema = new
-                {
-                    type = "object",
-                    properties = new
-                    {
-                        messages = new
-                        {
-                            type = "array",
-                            minItems = 1,
-                            maxItems = 6,
-                            items = new
-                            {
-                                type = "object",
-                                properties = new
-                                {
-                                    type = new { type = "string", @enum = new[] { "text", "sticker" } },
-                                    content = new { type = new[] { "string", "null" } },
-                                    stickerId = new { type = new[] { "string", "null" } }
-                                },
-                                required = new[] { "type", "content", "stickerId" },
-                                additionalProperties = false
-                            }
-                        }
-                    },
-                    required = new[] { "messages" },
-                    additionalProperties = false
-                }
-            }
-        };
     }
 }

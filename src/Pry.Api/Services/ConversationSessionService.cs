@@ -12,15 +12,10 @@ using Pry.Core.TurnTaking;
 namespace Pry.Api.Services;
 
 public sealed class ConversationSessionService(MemoryDatabase database, BackendRuntime runtime, MediaAssetStore media,
-    ILogger<ConversationSessionService> logger, MemoryEmbeddingService? memoryRetriever = null,
+    ILogger<ConversationSessionService> logger,
     CharacterInteractionProfileService? interactionProfiles = null,
     CompanionOperationCoordinator? operations = null,
-    // 角色智能的宿主接线处。允许缺省是刻意留给测试的形状：不传就保持接线前那份过渡建议器行为，
-    // 不必让每个既有会话用例各自再造一套学习仓储。发行链路一定会注入（Program.cs 注册了它），
-    // 而"哪天被谁悄悄摘掉接线"这个洞由 CharacterIntelligenceSeamTests 里的源码门守着。
-    CharacterIntelligenceGateway? intelligence = null,
-    // 能力执行通道（RT-007）。同一个理由留在同一个位置：缺省即保持接线前的行为，
-    // 发行链路由 Program.cs 注入，摘掉接线的洞由 CapabilitySeamWiringTests 守着。
+    // 能力执行通道（RT-007）。缺省即保持接入前行为，发行链路由 Program.cs 注入，由 CapabilitySeamWiringTests 守着。
     CapabilityDispatcher? capabilities = null,
     Pry.Api.Narrative.ReplyEngineOptions? replyEngine = null,
     Pry.Api.Narrative.NarrativeHost? narrativeHost = null) : IAsyncDisposable
@@ -306,45 +301,19 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
             await database.EnsureConversationAsync(conversationId, character.Id, token);
         var events = GetEventLog(conversationId);
         var composer = new DeferredReplyComposer(async (request, ct) =>
-        {
-            if (replyEngine?.IsNarrator == true)
-                return await (narrativeHost ?? throw new InvalidOperationException("Narrator host is missing."))
-                    .ComposeAsync(character, request, ct);
-            var components = await runtime.GetComponentsAsync(ct);
-            var planner = new ReplyPlanner(database, (Pry.Core.Abstractions.IMemoryRetriever?)memoryRetriever ?? database,
-                new PromptBuilder(), components.Router, character, character.InitialState, components.Stickers);
-            if (replyEngine?.Mode == "legacy-scene")
-                request = request with { Advice = (request.Advice ?? new ReplyAdvice(true,
-                    Pry.Core.Intelligence.ResponseIntent.ContinueTopic, "scene_control")) with
-                    { PromptBlock = (request.Advice?.PromptBlock ?? "") + "\n请从当前角色处境自然接续这段对话。" } };
-            return await new ReplyPlannerComposer(planner, runtime.TurnSettings, database.LongTerm,
-                MemoryScope.ForCharacter(character.Id)).ComposeAsync(request, ct);
-        }, replyEngine?.IsNarrator == true ? narrativeHost!.CompleteAsync : null);
-        var store = new DatabaseRuntimeStore(database, MemoryScope.ForCharacter(character.Id),
-            replyEngine?.IsNarrator == true ? narrativeHost : null);
+            await (narrativeHost ?? throw new InvalidOperationException("Narrator host is missing."))
+                .ComposeAsync(character, request, ct), narrativeHost is null ? null : narrativeHost.CompleteAsync);
+        var store = new DatabaseRuntimeStore(database, MemoryScope.ForCharacter(character.Id), narrativeHost);
         ConversationRuntime? built = null;
         var sink = new ConversationRuntimeEventSink(events, logger, () => built, capabilities);
-        // 说话前那一问交给角色智能，投递后的终局由同一个输出通道的内侧装饰器旁听回来。
-        // 两者要么都接、要么都不接：只接一半会出现"有决策没人收"或"回报的是没决策过的轮次"。
-        IRuntimeOutputSink output = intelligence is null || replyEngine?.IsNarrator == true
-            ? sink : new CharacterIntelligenceOutputSink(sink, intelligence);
-        // preferences.json 是用户可编辑文件，PATCH 上的校验管不到它；越界频率在这里收回合法区间，
-        // NaN 按"未配置"处理。理由见 §3.1：0 会让消息落库却永不成轮，不该由一个坏值意外达成。
-        var configuredFrequency = runtime.TurnSettings.ReplyFrequency;
         built = await ConversationRuntime.CreateAsync(new ConversationRuntimeOptions(conversationId,
-            character.Id, TimeProvider.System, replyEngine?.IsNarrator == true
-                ? RuntimeSettings.FromTurnTaking(runtime.TurnSettings) with { TriggerMode = ReplyTriggerMode.MessageCount }
-                : RuntimeSettings.FromTurnTaking(runtime.TurnSettings),
-            store, composer,
-            replyEngine?.IsNarrator == true ? new Pry.Api.Narrative.NarrativeAdmissionAdvisor() :
-            intelligence?.CreateAdvisor(conversationId, character, runtime.TurnSettings)
-                ?? new TransitionalReplyAdvisor(),
-            new StickerInterruptClassifier(new InterruptClassifier(runtime.Stickers)), output)
+            character.Id, TimeProvider.System, RuntimeSettings.FromTurnTaking(runtime.TurnSettings),
+            store, composer, new Pry.Api.Narrative.NarrativeAdmissionAdvisor(),
+            new StickerInterruptClassifier(new InterruptClassifier(runtime.Stickers)), sink)
         {
             CharacterNames = new[] { character.Name, character.CardName }
                 .Where(x => !string.IsNullOrWhiteSpace(x)).ToArray(),
-            ReplyFrequency = replyEngine?.IsNarrator == true ? 1.0 :
-                double.IsFinite(configuredFrequency) ? Math.Clamp(configuredFrequency, 0d, 1d) : 1.0
+            ReplyFrequency = 1.0
         }, token);
         events.Publish("session.ready", new { conversationId, characterId = character.Id });
         return new ConversationSession(built, events, store);
@@ -521,7 +490,7 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
             InvalidatedTurns = runtime.InvalidatedTurns,
             SchedulerBackoffMs = runtime.SchedulerBackoffMs,
             ReplyFrequency = runtime.ReplyFrequency,
-            TriggerMode = runtime.TriggerMode.ToString(),
+            TriggerMode = runtime.TriggerMode,
             IsGroupChat = runtime.IsGroupChat,
             RecentTurns = [.. observed.RecentTurns.Select(x => new RuntimeTurnSummary(x.Identity.TurnId,
                 x.Identity.GenerationId, x.Identity.FencedRevision, x.OpenedAt, x.CompletedAt, x.Outcome.ToString(),
@@ -544,17 +513,6 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
             [.. runtime.TraceEntries.TakeLast(take).Select(x => new RuntimeTraceEntryResponse(x.Sequence,
                 x.Kind.ToString(), x.Action, x.Event?.ToString(), x.Turn?.TurnId, x.Turn?.GenerationId,
                 x.Turn?.FencedRevision, x.Reason, x.RevisionBefore, x.RevisionAfter, x.At))]);
-    }
-
-    public async Task<(ConversationRuntime Runtime, ProactiveCandidate Candidate)> CaptureProactiveAsync(
-        ProactiveAttempt attempt, CancellationToken token)
-    {
-        var session = await GetAsync(attempt.Policy.Policy.ConversationId!, token);
-        var rt = session.Runtime;
-        var now = DateTimeOffset.UtcNow;
-        return (rt, new ProactiveCandidate(attempt.Id, rt.ConversationId, rt.CharacterInstanceId, "idle_threshold",
-            new TurnIdentity(0, 0, rt.Epoch), rt.ConversationProgress, now, now.AddMinutes(2),
-            ResponsePlan.Nothing("generation_pending"), attempt.Id));
     }
 
     public async Task<(ConversationRuntime Runtime, ProactiveCandidate Candidate)?> TryCaptureNarrativeAsync(

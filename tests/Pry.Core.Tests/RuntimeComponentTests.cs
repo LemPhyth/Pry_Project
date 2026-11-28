@@ -115,84 +115,6 @@ public sealed class RuntimeComponentTests
     }
 
     [Fact]
-    public void Scheduler_waits_for_the_buffer_and_runs_once_it_is_complete()
-    {
-        var scheduler = new TurnScheduler(RuntimeSettingsFactory.Fast());
-        var waiting = scheduler.Decide(Context(false, Buffer().Assess(At(0), false)));
-        Assert.Equal(GateDisposition.Wait, waiting.Decision.Disposition);
-
-        var filled = Buffer();
-        filled.Add(new RuntimeUserInput("说完了"), At(0));
-        var running = scheduler.Decide(Context(true, filled.Assess(At(1300))));
-        Assert.Equal(GateDisposition.Run, running.Decision.Disposition);
-    }
-
-    [Fact]
-    public void Scheduler_refuses_to_open_a_turn_while_another_is_in_flight()
-    {
-        var scheduler = new TurnScheduler(RuntimeSettingsFactory.Fast());
-        var context = Context(true, new BufferAssessment(true, TimeSpan.Zero, "silence_elapsed")) with
-        {
-            TurnInFlight = true
-        };
-        Assert.Equal(GateDisposition.Wait, scheduler.Decide(context).Decision.Disposition);
-    }
-
-    [Fact]
-    public void Repeated_interruptions_widen_the_wait_and_a_clean_reply_decays_them()
-    {
-        var settings = RuntimeSettingsFactory.Fast(debounceMs: 1000, maxBufferMs: 60_000);
-        var scheduler = new TurnScheduler(settings);
-        Assert.Equal(TimeSpan.Zero, scheduler.Backoff);
-
-        scheduler.NoteTurnInvalidatedBeforeDelivery();
-        Assert.Equal(TimeSpan.FromMilliseconds(1000), scheduler.Backoff);
-        scheduler.NoteTurnInvalidatedBeforeDelivery();
-        Assert.Equal(TimeSpan.FromMilliseconds(3000), scheduler.Backoff);
-
-        var run = scheduler.Decide(Context(true, new BufferAssessment(true, TimeSpan.Zero, "silence_elapsed")));
-        Assert.Equal(GateDisposition.Backoff, run.Decision.Disposition);
-        Assert.Equal("interrupt_backoff", run.Decision.Reason);
-        Assert.Equal(TimeSpan.FromMilliseconds(3000), run.Decision.RetryIn);
-
-        scheduler.NoteCleanDelivery();
-        Assert.Equal(TimeSpan.FromMilliseconds(1000), scheduler.Backoff);
-        scheduler.NoteCleanDelivery();
-        Assert.Equal(TimeSpan.Zero, scheduler.Backoff);
-    }
-
-    [Fact]
-    public void Backoff_is_capped_so_the_character_never_goes_silent_forever()
-    {
-        var scheduler = new TurnScheduler(RuntimeSettingsFactory.Fast(debounceMs: 1000, maxBufferMs: 60_000) with { MaxBackoffMs = 6000 });
-        for (var round = 0; round < 12; round++) scheduler.NoteTurnInvalidatedBeforeDelivery();
-        Assert.Equal(TimeSpan.FromMilliseconds(6000), scheduler.Backoff);
-    }
-
-    [Fact]
-    public void An_interrupt_backoff_rewrite_names_itself_in_the_detail_it_hands_to_the_trace()
-    {
-        var scheduler = new TurnScheduler(RuntimeSettingsFactory.Fast(debounceMs: 1000, maxBufferMs: 60_000));
-        scheduler.NoteTurnInvalidatedBeforeDelivery();
-        var assessment = new BufferAssessment(true, TimeSpan.Zero, "silence_elapsed");
-        // 内层触发门控在这里是**放行**的：频率 1.0 折算阈值 1 条，缓冲里已有 2 条。
-        SchedulingContext At(int milliseconds) => new(T + TimeSpan.FromMilliseconds(milliseconds),
-            RuntimePhase.CollectingInput, true, assessment, false, false, 0, 1, false,
-            new TriggerFacts(["第一段", "第二段"], 2, false, false, false, 1.0, null, TimeSpan.Zero, false, 0, 2,
-                ["普莱"]));
-
-        var justArmed = scheduler.Decide(At(0));
-        Assert.Equal(GateDisposition.Backoff, justArmed.Decision.Disposition);
-        Assert.NotNull(justArmed.TriggerDetail);
-        Assert.StartsWith("interrupt_backoff", justArmed.TriggerDetail!);
-        Assert.Contains("pending=2", justArmed.TriggerDetail!);   // 内层事实保留，供与退避对照
-
-        var stillWaiting = scheduler.Decide(At(500));
-        Assert.Equal(GateDisposition.Backoff, stillWaiting.Decision.Disposition);
-        Assert.StartsWith("interrupt_backoff", stillWaiting.TriggerDetail!);
-    }
-
-    [Fact]
     public void Backchannel_input_while_planning_merges_instead_of_cancelling()
     {
         var controller = new InterruptionController(TestClassifier());
@@ -354,9 +276,6 @@ public sealed class RuntimeComponentTests
             if (text is "嗯" or "哈哈" or "哦") return InterruptStrength.Backchannel;
             return InterruptStrength.Soft;
         });
-
-    private static SchedulingContext Context(bool hasInput, BufferAssessment assessment) => new(At(0),
-        RuntimePhase.CollectingInput, hasInput, assessment, false, false, 0, 1, false);
 
     private static ReplyGateInputs Inputs(TurnIdentity turn, bool current = true, bool typing = false,
         int pendingOutput = 0) =>

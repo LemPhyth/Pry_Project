@@ -9,20 +9,6 @@ public sealed class RuntimeRaceTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
-    public void Scheduler_consumes_backoff_at_the_deadline_instead_of_postponing_forever()
-    {
-        var scheduler = new TurnScheduler(RuntimeSettingsFactory.Fast());
-        scheduler.NoteTurnInvalidatedBeforeDelivery();
-        var at = DateTimeOffset.UnixEpoch;
-        var context = new SchedulingContext(at, RuntimePhase.CollectingInput, true,
-            new(true, TimeSpan.Zero, "complete"), false, false, 0, 1, false);
-        var first = scheduler.Decide(context);
-        Assert.Equal(GateDisposition.Backoff, first.Decision.Disposition);
-        Assert.Equal(GateDisposition.Backoff, scheduler.Decide(context with { At = at.AddMilliseconds(1) }).Decision.Disposition);
-        Assert.Equal(GateDisposition.Run, scheduler.Decide(context with { At = at + first.Decision.RetryIn!.Value }).Decision.Disposition);
-    }
-
-    [Fact]
     public async Task Explicit_cancel_does_not_requeue_the_cancelled_input()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -3,7 +3,7 @@ namespace Pry.Api.Narrative;
 public sealed class ReplyEngineOptions(IConfiguration configuration)
 {
     public string Mode { get; } = ReadMode(configuration);
-    public bool IsNarrator => Mode == "narrator";
+    public bool IsNarrator => true;
     public int ProposalVersion { get; } = ReadProposalVersion(configuration);
 
     private static int ReadProposalVersion(IConfiguration configuration)
@@ -16,8 +16,8 @@ public sealed class ReplyEngineOptions(IConfiguration configuration)
     private static string ReadMode(IConfiguration configuration)
     {
         var mode = configuration["Pry:ReplyEngine"] ?? "narrator";
-        if (mode is not ("legacy" or "legacy-scene" or "narrator"))
-            throw new InvalidOperationException("Pry:ReplyEngine must be legacy, legacy-scene or narrator.");
+        if (!string.Equals(mode, "narrator", StringComparison.Ordinal))
+            throw new InvalidOperationException("Pry:ReplyEngine only supports narrator (legacy chain retired in HDS-010).");
         return mode;
     }
 }

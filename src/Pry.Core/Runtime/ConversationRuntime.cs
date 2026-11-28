@@ -39,8 +39,6 @@ public sealed record RuntimeReceipt(int RevisionBefore, int RevisionAfter, Runti
 /// </summary>
 public sealed class ConversationRuntime : IAsyncDisposable
 {
-    /// <summary>存在感台账的条数上限。窗口按时间裁剪，这条只挡住极端刷屏下的内存增长。</summary>
-    private const int PresenceLedgerCapacity = 256;
     private readonly ConversationRuntimeOptions _options;
     private readonly TimeProvider _clock;
     private readonly RuntimeSettings _settings;
@@ -48,12 +46,9 @@ public sealed class ConversationRuntime : IAsyncDisposable
     private readonly IReplyComposer _composer;
     private readonly IRuntimeOutputSink _sink;
     private readonly InputBuffer _buffer;
-    private readonly TurnScheduler _scheduler;
     private readonly ReplyGate _gate;
     private readonly InterruptionController _interruptions;
     private readonly DeliveryScheduler _delivery;
-    private readonly MessageIntervalStats _intervals;
-    private readonly List<(DateTimeOffset At, bool Self)> _presence = [];
     private readonly RuntimeTrace _trace;
     private readonly List<TurnRecord> _recentTurns = [];
     private readonly CancellationTokenSource _lifetime = new();
@@ -66,6 +61,9 @@ public sealed class ConversationRuntime : IAsyncDisposable
     private int _revision;
     private long _epoch;
     private long _nextTurnId = 1;
+    private int _invalidatedTurns;
+    private TimeSpan _interruptBackoff = TimeSpan.Zero;
+    private DateTimeOffset? _interruptBackoffUntil;
     private int _outstanding;
     private TaskCompletionSource? _idleSignal;
     private bool _disposed;
@@ -89,13 +87,11 @@ public sealed class ConversationRuntime : IAsyncDisposable
         _composer = options.Composer;
         _sink = options.Sink;
         _buffer = new InputBuffer(_settings);
-        _scheduler = new TurnScheduler(_settings);
         _gate = new ReplyGate(options.Advisor);
         _interruptions = new InterruptionController(options.Classifier);
         _trace = new RuntimeTrace(_settings.TraceCapacity);
         _delivery = new DeliveryScheduler(options.ConversationId, _clock, _settings, _store, _sink,
             new ReplyPacing(new Random()), IsCurrent, ReportFailure);
-        _intervals = new MessageIntervalStats(_clock, _settings.Intervals);
     }
 
     public string ConversationId => _options.ConversationId;
@@ -106,18 +102,11 @@ public sealed class ConversationRuntime : IAsyncDisposable
 
     /// <summary>会话进度水位：主动消息候选必须带上它，否则用户聊过一轮之后旧候选仍会被放行。</summary>
     public long ConversationProgress { get { lock (_sync) return _conversationProgress; } }
-    public int InvalidatedTurns => _scheduler.InvalidatedTurns;
-
-    /// <summary>当前连续插话退避时长，Developer Mode 用来解释"为什么这次没有立刻回"。</summary>
-    public double SchedulerBackoffMs { get { lock (_sync) return _scheduler.Backoff.TotalMilliseconds; } }
-
-    /// <summary>
-    /// 本实例创建时生效的触发配置，由宿主注入、进程内不再变。诊断端点用它直接回答
-    /// "我改的频率真的走到运行时了吗"，不必靠翻轨迹或数消息反推。
-    /// </summary>
+    public int InvalidatedTurns { get { lock (_sync) return _invalidatedTurns; } }
+    public double SchedulerBackoffMs { get { lock (_sync) return _interruptBackoff.TotalMilliseconds; } }
     public double ReplyFrequency => _options.ReplyFrequency;
     public bool IsGroupChat => _options.IsGroupChat;
-    public ReplyTriggerMode TriggerMode => _settings.TriggerMode;
+    public string TriggerMode => "Narrator";
     public IReadOnlyList<TurnRecord> RecentTurns { get { lock (_sync) return _recentTurns.ToArray(); } }
     public IReadOnlyList<RuntimeTraceEntry> TraceEntries => _trace.Entries();
     public IReadOnlyList<RuntimeTraceEntry> TraceSince(int sequence) => _trace.Since(sequence);
@@ -312,7 +301,6 @@ public sealed class ConversationRuntime : IAsyncDisposable
                 _buffer.NotifyTyping(false, at);
                 _lastUserActivity = at;
                 _conversationProgress++;
-                _scheduler.Reset();
                 ArmWakeupLocked(at);
                 action = "user_returned";
                 break;
@@ -384,7 +372,6 @@ public sealed class ConversationRuntime : IAsyncDisposable
         // 无论是否作废了旧轮次，这条输入都必须进入缓冲：用户说过的话不会凭空消失。
         var buffered = _buffer.Add(input, at, forceTurn, messageId);
         _conversationProgress++;
-        NoteExternalArrivalLocked(at);
         if (decision.Disposition is InterruptionDisposition.MergeIntoCurrentBuffer or InterruptionDisposition.ContinueDelivery)
         {
             buffered.AbsorbedByReply = true;
@@ -485,7 +472,10 @@ public sealed class ConversationRuntime : IAsyncDisposable
             return;
         }
         turn.Cancellation.Cancel();
-        _scheduler.NoteTurnInvalidatedBeforeDelivery();
+        _invalidatedTurns++;
+        var multiplier = (1 << Math.Min(_invalidatedTurns, 4)) - 1;
+        _interruptBackoff = TimeSpan.FromMilliseconds(Math.Min(6000, Math.Max(0, _settings.DebounceMs) * multiplier));
+        _interruptBackoffUntil = Now() + _interruptBackoff;
         // 旧轮次已经攒下的输入退回缓冲：重规划要看到的是"用户到目前为止说的全部话"。
         if (Math.Max(turn.DeliveredCount, _delivery.DeliveredFor(turn.Identity)) == 0)
             for (var index = 0; index < turn.Inputs.Count; index++) _buffer.InsertAt(index, turn.Inputs[index]);
@@ -508,13 +498,14 @@ public sealed class ConversationRuntime : IAsyncDisposable
         var deliveredCount = delivered ?? Math.Max(turn.DeliveredCount, _delivery.DeliveredFor(turn.Identity));
         RecordTurnLocked(turn.Record.Close(Now(), outcome, reason, deliveredCount));
         if (ReferenceEquals(_active, turn)) _active = null;
-        if (outcome == RuntimeTurnOutcome.Completed) _scheduler.NoteCleanDelivery();
-        for (var bubble = 0; bubble < deliveredCount; bubble++) NotePresenceLocked(Now(), self: true);
-        // 一轮走完却一个字都没投递 = 看了半天没接话。连续这样空转要推迟下次检查，
-        // 否则安静的群会变成角色反复自问的循环，每次自问都烧掉一次模型调用。
-        _scheduler.NoteCycleEnded(Now(),
-            deliveredCount == 0 && outcome is RuntimeTurnOutcome.Completed or RuntimeTurnOutcome.DoNothing,
-            _options.IsGroupChat);
+        if (outcome == RuntimeTurnOutcome.Completed)
+        {
+            _invalidatedTurns = Math.Max(0, _invalidatedTurns - 1);
+            _interruptBackoff = _invalidatedTurns == 0
+                ? TimeSpan.Zero
+                : TimeSpan.FromMilliseconds(_interruptBackoff.TotalMilliseconds * 0.5);
+            _interruptBackoffUntil = null;
+        }
         TraceLocked(RuntimeTraceKind.Turn, $"closed:{outcome}", null, turn.Identity, reason);
         effects.Add(async () =>
         {
@@ -529,59 +520,6 @@ public sealed class ConversationRuntime : IAsyncDisposable
         _recentTurns.Add(record);
         while (_recentTurns.Count > _settings.RecentTurnHistory) _recentTurns.RemoveAt(0);
     }
-
-    /// <summary>
-    /// 记录一次来自角色之外的到达：同时喂给到达节奏与存在感窗口。
-    /// 只在真正的新消息处调用——恢复、退回缓冲、迟到补投都不算"用户又说了一句"。
-    /// </summary>
-    private void NoteExternalArrivalLocked(DateTimeOffset at)
-    {
-        _intervals.Record(at, fromCharacter: false);
-        NotePresenceLocked(at, self: false);
-    }
-
-    private void NotePresenceLocked(DateTimeOffset at, bool self)
-    {
-        _presence.Add((at, self));
-        var cutoff = at - _settings.Necessity.PresenceWindow;
-        while (_presence.Count > PresenceLedgerCapacity || (_presence.Count > 0 && _presence[0].At < cutoff))
-            _presence.RemoveAt(0);
-    }
-
-    /// <summary>存在感窗口内角色自己说了多少条、总共多少条。角色说得越多，下一轮越该克制。</summary>
-    private (int Self, int Total) PresenceLocked(DateTimeOffset at)
-    {
-        var cutoff = at - _settings.Necessity.PresenceWindow;
-        int self = 0, total = 0;
-        for (var index = _presence.Count - 1; index >= 0 && _presence[index].At >= cutoff; index--)
-        {
-            total++;
-            if (_presence[index].Self) self++;
-        }
-
-        return (self, total);
-    }
-
-    private (bool HasAt, bool HasMention) AddressLocked()
-    {
-        bool hasAt = false, hasMention = false;
-        foreach (var item in _buffer.Items)
-        {
-            var text = item.Input.Text;
-            if (string.IsNullOrEmpty(text)) continue;
-            if (!hasAt) hasAt = text.Contains('@');
-            if (!hasMention)
-                hasMention = _options.CharacterNames.Any(name => !string.IsNullOrWhiteSpace(name) &&
-                    text.Contains(name, StringComparison.OrdinalIgnoreCase));
-        }
-
-        return (hasAt, hasMention);
-    }
-
-    private IReadOnlyList<string> ExternalTextsLocked() =>
-        [.. _buffer.Items.Select(item => string.IsNullOrWhiteSpace(item.Input.Text)
-            ? InputProbe.Summarize([item.Input])
-            : item.Input.Text)];
 
     private TurnIdentity NewTurnIdentityLocked() => new(_nextTurnId++, 1, _epoch);
 
@@ -671,37 +609,26 @@ public sealed class ConversationRuntime : IAsyncDisposable
         }
 
         var assessment = _buffer.Assess(at, _delivery.PendingCount > 0);
-        var (hasAt, hasMention) = AddressLocked();
-        var presence = PresenceLocked(at);
-        var trigger = new TriggerFacts(ExternalTextsLocked(), _buffer.Count, hasAt, hasMention, _options.IsGroupChat,
-            _options.ReplyFrequency, _intervals.AverageInterval(at), _intervals.IdleFor(at) ?? TimeSpan.Zero,
-            _intervals.IdleReachedAverage(at), presence.Self, presence.Total, _options.CharacterNames);
-        var context = new SchedulingContext(at, _phase, true, assessment, _delivery.PendingCount > 0, false, 0,
-            _settings.MaxPendingTurns, _buffer.HasForcedInput, trigger);
-        var outcome = _scheduler.Decide(context);
-        if (outcome.TriggerDetail is { Length: > 0 } detail)
-            TraceLocked(RuntimeTraceKind.Gate, $"trigger:{outcome.Decision.Disposition}", null, null, detail);
-        switch (outcome.Decision.Disposition)
+        if (!assessment.Complete)
         {
-            case GateDisposition.Run:
-                FormTurnLocked(assessment.Reason, at, effects, token);
-                break;
-            case GateDisposition.Backoff:
-                SetPhaseLocked(RuntimePhase.WaitingForTurn, "state_machine");
-                ArmWakeupLocked(at, outcome.Decision.RetryIn ?? assessment.Remaining);
-                break;
-            case GateDisposition.Cancel:
-                // 静默消费：输入由平台层落库，Runtime 不替关闭了自动回复的角色成轮，也不把它攒成无界缓冲。
-                var discarded = _buffer.Drain().Count;
-                TraceLocked(RuntimeTraceKind.Buffer, "consumed_silently", null, null,
-                    $"{outcome.Decision.Reason} discarded={discarded}");
-                SetPhaseLocked(_delivery.PendingCount == 0 ? RuntimePhase.Idle : RuntimePhase.Delivering,
-                    outcome.Decision.Reason);
-                break;
-            default:
-                SetPhaseLocked(RuntimePhase.CollectingInput, "state_machine");
-                break;
+            SetPhaseLocked(RuntimePhase.CollectingInput, "state_machine");
+            ArmWakeupLocked(at, assessment.Remaining);
+            return;
         }
+        if (_delivery.PendingCount > 0 && !_buffer.HasForcedInput)
+        {
+            SetPhaseLocked(RuntimePhase.WaitingForTurn, "state_machine");
+            ArmWakeupLocked(at, TimeSpan.FromMilliseconds(Math.Max(20, _settings.DebounceMs)));
+            return;
+        }
+        if (_interruptBackoffUntil is { } backoffUntil && at < backoffUntil && !_buffer.HasForcedInput)
+        {
+            SetPhaseLocked(RuntimePhase.WaitingForTurn, "interrupt_backoff");
+            ArmWakeupLocked(at, backoffUntil - at);
+            return;
+        }
+        _interruptBackoffUntil = null;
+        FormTurnLocked(assessment.Reason, at, effects, token);
     }
 
     private void FormTurnLocked(string reason, DateTimeOffset at, EffectQueue effects, CancellationToken token)
@@ -713,11 +640,11 @@ public sealed class ConversationRuntime : IAsyncDisposable
         _active = turn;
         SetPhaseLocked(RuntimePhase.Planning, "state_machine");
         TraceLocked(RuntimeTraceKind.Turn, "formed", null, identity,
-            $"{reason} inputs={inputs.Count} backoff_ms={_scheduler.Backoff.TotalMilliseconds:F0}");
+            $"{reason} inputs={inputs.Count}");
         effects.Add(() =>
         {
             BeginWork();
-            _ = ExecuteTurnAsync(turn, _scheduler.InvalidatedTurns > 0, _lifetime.Token);
+            _ = ExecuteTurnAsync(turn, _invalidatedTurns > 0, _lifetime.Token);
             return Task.CompletedTask;
         });
     }
@@ -1235,7 +1162,9 @@ public sealed class ConversationRuntime : IAsyncDisposable
             _buffer.Clear();
             _buffer.Add(rendered, at, forceTurn: true, existingMessageId: messageId);
             _lastUserActivity = at;
-            _scheduler.Reset();
+            _invalidatedTurns = 0;
+            _interruptBackoff = TimeSpan.Zero;
+            _interruptBackoffUntil = null;
             TryFormTurnLocked(at, effects, cancellationToken);
             turn = _active?.Identity;
         }

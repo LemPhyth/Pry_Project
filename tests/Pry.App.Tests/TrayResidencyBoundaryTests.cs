@@ -66,8 +66,8 @@ public sealed class TrayResidencyBoundaryTests
     {
         var source = Source(AppFile);
         var sites = Occurrences(source, "TrayExit.RunAsync(");
-        // 两条点头路径（统一窗口的确认框 / 旧版确认窗）都必须走同一个 coordinator；多出一条说明有人另开了一扇退出门。
-        Assert.Equal(2, sites.Count);
+        // HDS-010 退役旧版 MainWindow 确认窗后，唯一点头退出路径走 PryMessengerWindow + TrayExit.RunAsync。
+        Assert.Single(sites);
 
         foreach (var at in sites)
             Assert.True(ExitOrderViolation(source[at..]) is null,

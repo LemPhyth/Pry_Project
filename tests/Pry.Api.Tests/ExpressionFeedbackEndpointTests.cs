@@ -1,23 +1,26 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Pry.Api.Services;
 using Pry.Contracts;
 using Pry.Core.Configuration;
 using Pry.Core.Memory;
 using Pry.Core.Models;
-using Pry.Core.Runtime;
 using Xunit;
 
 namespace Pry.Api.Tests;
 
 /// <summary>
-/// <c>DEF-P4LEARN-01</c> §2.5 的判据面：新端点在真宿主上按仓库的规矩办事——DTO 在 <c>Pry.Contracts</c>、
-/// 有验证、每种拒法有自己的状态码与错误码，而不是都塞 500（<c>AGENTS.md</c> 第 5 条）。
-/// 这里跑真的 <c>BackendApplication</c> 宿主与真的 HTTP 往返，因为"错误语义"这件事只有穿过
-/// <see cref="Pry.Api.Middleware.ApiExceptionMiddleware"/> 才算存在；网关侧的处理结果本身由
-/// <see cref="ExplicitExpressionFeedbackTests"/> 判，两边读数不互顶。
+/// 显式表达反馈端点在 Narrator v2 真宿主上的完整 HTTP 往返契约测试：
+/// 开关关闭 → 403；无效编号 → 400；无有效投递归属 → 409；真实 Narrator 投递 → 200 记录并可读取与撤回。
 /// </summary>
 public sealed class ExpressionFeedbackEndpointTests
 {
@@ -26,7 +29,7 @@ public sealed class ExpressionFeedbackEndpointTests
     private static string Route(string conversationId, long messageId) =>
         $"api/v1/conversations/{conversationId}/messages/{messageId}/expression-feedback";
 
-    private static async Task<(WebApplication app, string directory)> StartAsync(bool advancedSwitch)
+    private static async Task<(WebApplication app, string directory)> StartAsync(bool advancedSwitch, string? endpoint = null)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"pry-expression-feedback-endpoint-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -38,18 +41,36 @@ public sealed class ExpressionFeedbackEndpointTests
             builder.Configuration["Pry:DataDirectory"] = directory;
             builder.Configuration["Pry:ModelsDirectory"] = Path.Combine(directory, "models");
             builder.Configuration["Pry:Url"] = "http://127.0.0.1:0";
-            builder.Configuration["Pry:ReplyEngine"] = "legacy";
+            builder.Logging.ClearProviders();
         }, token: Token);
         await app.StartAsync(Token);
+        if (endpoint is not null)
+        {
+            var runtime = app.Services.GetRequiredService<BackendRuntime>();
+            await runtime.ApplyPreferencesSnapshotAsync(runtime.Preferences with
+            {
+                ExplicitExpressionFeedback = advancedSwitch,
+                ActiveModelId = "fb-model",
+                ActiveVisionModelId = null,
+                CustomModels = [new ModelProfile
+                {
+                    Id = "fb-model", DisplayName = "fb-model", ModelName = "fb-model",
+                    Provider = "openai-compatible", BaseUrl = endpoint + "/v1", ContextSize = 16384, MaxOutputTokens = 512
+                }],
+                TurnTakingOverride = new TurnTakingSettings
+                {
+                    DebounceMs = 1, MaxPendingMs = 10, EnableListeningSignals = false, MinReplyMessages = 1, MaxReplyMessages = 1
+                }
+            }, Token);
+        }
         return (app, directory);
     }
 
     private static async Task CleanupAsync(WebApplication app, string directory)
     {
         await app.StopAsync(Token);
-        // 只清自己这条库产生的池（DEF-P1WALK-04：进程级 ClearAllPools 会拆掉并行用例的句柄）。
-        SqliteTestPools.Clear(Path.Combine(directory, "memory.db"));
-        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        await app.DisposeAsync();
+        SqliteTestPools.ClearAndDeleteRoot(Path.Combine(directory, "memory.db"), directory);
     }
 
     private static async Task<string> BodyAsync(HttpResponseMessage response) =>
@@ -62,8 +83,6 @@ public sealed class ExpressionFeedbackEndpointTests
         try
         {
             using var http = app.CreateBackendHttpClient();
-            // 这条消息根本不存在：开关的检查排在归属解析之前，所以先说的是"入口今天不存在"，
-            // 而不是让用户去猜"是不是我点的那条不对"。
             using var response = await http.PostAsJsonAsync(Route("room", 4242),
                 new ExpressionFeedbackRequest(true), Token);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
@@ -71,10 +90,7 @@ public sealed class ExpressionFeedbackEndpointTests
             Assert.Contains(ExpressionFeedbackErrorCodes.Disabled, body);
             Assert.Contains("urn:pry:error:expression_feedback_disabled", body);
         }
-        finally
-        {
-            await CleanupAsync(app, directory);
-        }
+        finally { await CleanupAsync(app, directory); }
     }
 
     [Fact]
@@ -86,26 +102,26 @@ public sealed class ExpressionFeedbackEndpointTests
             using var http = app.CreateBackendHttpClient();
             var database = app.Services.GetRequiredService<MemoryDatabase>();
             await database.EnsureConversationAsync("room", "card-endpoint", Token);
-            var deliveredBefore = await database.AddMessageAsync("room", ChatRole.Assistant,
+            var nonNarratorMessage = await database.AddMessageAsync("room", ChatRole.Assistant,
                 "我嘞个，居然活过来了", null, Token);
 
-            // 一、这个会话里没有这条消息。
+            // 一、不存在或无 Narrator 投递记录的消息 → 409 not_attributable。
             using (var missing = await http.PostAsJsonAsync(Route("room", 987_654),
                 new ExpressionFeedbackRequest(true), Token))
             {
-                Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
-                Assert.Contains(ExpressionFeedbackErrorCodes.MessageMissing, await BodyAsync(missing));
+                Assert.Equal(HttpStatusCode.Conflict, missing.StatusCode);
+                Assert.Contains(ExpressionFeedbackErrorCodes.NotAttributable, await BodyAsync(missing));
             }
 
-            // 二、消息在，但本进程没有它的投递凭据（重启前的旧气泡）。明确拒，不猜归属。
-            using (var unattributable = await http.PostAsJsonAsync(Route("room", deliveredBefore),
+            // 二、手工插入的助手消息没有有效 Narrator 投递凭据 → 409 not_attributable。
+            using (var unattributable = await http.PostAsJsonAsync(Route("room", nonNarratorMessage),
                 new ExpressionFeedbackRequest(true), Token))
             {
                 Assert.Equal(HttpStatusCode.Conflict, unattributable.StatusCode);
                 Assert.Contains(ExpressionFeedbackErrorCodes.NotAttributable, await BodyAsync(unattributable));
             }
 
-            // 三、连编号都不是编号：那是请求本身的问题，不是找不到。
+            // 三、非法消息编号 → 400 validation_error。
             using (var invalid = await http.PostAsJsonAsync(Route("room", 0),
                 new ExpressionFeedbackRequest(true), Token))
             {
@@ -113,81 +129,79 @@ public sealed class ExpressionFeedbackEndpointTests
                 Assert.Contains("validation_error", await BodyAsync(invalid));
             }
         }
-        finally
-        {
-            await CleanupAsync(app, directory);
-        }
+        finally { await CleanupAsync(app, directory); }
     }
 
     [Fact]
-    public async Task An_approving_reaction_that_reaches_the_ledger_answers_with_its_outcome()
+    public async Task An_approving_reaction_on_a_real_narrator_reply_records_reads_and_revokes()
     {
-        var (app, directory) = await StartAsync(true);
+        var providerBuilder = WebApplication.CreateSlimBuilder();
+        providerBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        providerBuilder.Logging.ClearProviders();
+        await using var provider = providerBuilder.Build();
+        provider.MapPost("/v1/chat/completions", async (HttpContext context) =>
+        {
+            using var payload = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+            var current = payload.RootElement.GetProperty("messages").EnumerateArray().Last().GetProperty("content").GetString()!;
+            var seqs = Regex.Matches(current, @"\[seq=(\d+)\]").Select(m => long.Parse(m.Groups[1].Value)).Distinct().ToArray();
+            var output = JsonSerializer.Serialize(new
+            {
+                version = 2, prose = "她靠在窗边轻笑：「阳台上那盆薄荷长得正好呢。」", mode = "immediate",
+                perceivedSeqs = seqs, cognitions = Array.Empty<object>(), changes = Array.Empty<object>(), intentions = Array.Empty<object>()
+            });
+            var chunk = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content = output }, finish_reason = "stop" } } });
+            context.Response.ContentType = "text/event-stream";
+            await context.Response.WriteAsync($"data: {chunk}\n\ndata: [DONE]\n\n", context.RequestAborted);
+        });
+        await provider.StartAsync(Token);
+        var endpoint = provider.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+        var (app, directory) = await StartAsync(true, endpoint);
         try
         {
             using var http = app.CreateBackendHttpClient();
             var database = app.Services.GetRequiredService<MemoryDatabase>();
-            await database.EnsureConversationAsync("room", "card-endpoint", Token);
-            await database.AddMessageAsync("room", ChatRole.User, "聊阳台的植物", null, Token);
-            var gateway = app.Services.GetRequiredService<Pry.Api.Runtime.CharacterIntelligenceGateway>();
+            var characterId = app.Services.GetRequiredService<BackendRuntime>().Characters[0].Id;
+            await database.EnsureConversationAsync("room-fb", characterId, Token);
 
-            // 走真的投递装饰器拿到凭据，再让 HTTP 这一侧去点它——端点与网关用的是同一个单例。
-            var sink = new RecordingSink();
-            var decorated = new Pry.Api.Runtime.CharacterIntelligenceOutputSink(sink, gateway);
-            var turn = new TurnIdentity(1, 1, 1);
-            var reply = "我嘞个，居然活过来了";
-            await gateway.CreateAdvisor("room", new CharacterDefinition
+            using var submit = await http.PostAsJsonAsync("api/v1/conversations/room-fb/turns",
+                new SubmitTurnRequest("聊阳台的植物", Immediate: true), Token);
+            Assert.Equal(HttpStatusCode.Accepted, submit.StatusCode);
+
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            ChatMessage? delivered = null;
+            while (DateTime.UtcNow < deadline)
             {
-                Id = "card-endpoint", Name = "小潮", CardName = "小潮", UserName = "你", Identity = "陪伴者",
-                Personality = "沉稳", SpeechStyle = "简洁", BehavioralRules = [], Greeting = "你好。"
-            }, new TurnTakingSettings()).AdviseAsync(new ReplyGateContext(turn, "聊阳台的植物", true, true, false,
-                Pry.Core.Runtime.RuntimePhase.Planning, false, 1, 0, null, TimeSpan.Zero, 0, false), Token);
-            var messageId = await database.AddMessageAsync("room", ChatRole.Assistant, reply, null, Token);
-            await decorated.MessageDeliveredAsync("room", messageId,
-                new Pry.Core.Runtime.RuntimePlannedMessage(0, reply, null), MessageSources.ModelReply, Token);
-            await decorated.TurnTransitionAsync("room", turn, Pry.Core.Runtime.RuntimeTurnOutcome.Completed,
-                "delivered", Token);
+                delivered = (await database.GetRecentMessagesAsync("room-fb", 20, Token))
+                    .FirstOrDefault(m => m.Role == ChatRole.Assistant);
+                if (delivered is not null) break;
+                await Task.Delay(25, Token);
+            }
+            Assert.NotNull(delivered);
 
-            using var response = await http.PostAsJsonAsync(Route("room", messageId),
-                new ExpressionFeedbackRequest(true), Token);
+            using var response = await http.PostAsJsonAsync(Route("room-fb", delivered!.Id),
+                new ExpressionFeedbackRequest(true, ExpectedRevision: 0, IdempotencyKey: "fb-approve-1"), Token);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             var body = await BodyAsync(response);
             Assert.Contains(ExpressionFeedbackOutcomes.Recorded, body);
-            Assert.Contains(messageId.ToString(), body);
-            // 转发给宿主 sink 的那一次投递没有被装饰器吞掉——表态是旁听，不是第二条外发路径。
-            Assert.Equal(messageId, sink.DeliveredMessageId);
+            Assert.Contains(delivered.Id.ToString(), body);
+
+            var state = await http.GetFromJsonAsync<NarrativeFeedbackStateResponse>(Route("room-fb", delivered.Id), Token);
+            Assert.NotNull(state);
+            Assert.Equal("approved", state!.State);
+            Assert.True(state.Revision >= 1);
+
+            using var revokeRequest = new HttpRequestMessage(HttpMethod.Delete, Route("room-fb", delivered.Id))
+            {
+                Content = JsonContent.Create(new RevokeNarrativeFeedbackRequest(state.Revision, "revoke-key-1"))
+            };
+            using var revoked = await http.SendAsync(revokeRequest, Token);
+            Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
         }
         finally
         {
             await CleanupAsync(app, directory);
+            await provider.StopAsync(Token);
         }
-    }
-
-    private sealed class RecordingSink : Pry.Core.Runtime.IRuntimeOutputSink
-    {
-        public long? DeliveredMessageId { get; private set; }
-
-        public Task MessageDeliveredAsync(string conversationId, long messageId,
-            Pry.Core.Runtime.RuntimePlannedMessage message, string source, CancellationToken token)
-        {
-            DeliveredMessageId = messageId;
-            return Task.CompletedTask;
-        }
-
-        public Task TypingIndicatorAsync(string conversationId, bool active, CancellationToken token) =>
-            Task.CompletedTask;
-
-        public Task PhaseChangedAsync(string conversationId, Pry.Core.Runtime.RuntimePhase phase,
-            Pry.Core.Runtime.RuntimePhase previous, CancellationToken token) => Task.CompletedTask;
-
-        public Task TurnTransitionAsync(string conversationId, TurnIdentity turn,
-            Pry.Core.Runtime.RuntimeTurnOutcome outcome, string reason, CancellationToken token) =>
-            Task.CompletedTask;
-
-        public Task CapabilityRequestedAsync(string conversationId,
-            Pry.Core.Abstractions.CapabilityRequest request, CancellationToken token) => Task.CompletedTask;
-
-        public Task FailureAsync(string conversationId, TurnIdentity turn, string errorCode,
-            CancellationToken token) => Task.CompletedTask;
     }
 }

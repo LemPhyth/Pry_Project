@@ -1,21 +1,18 @@
 # Pry 本地虚拟陪伴助手
 
-Pry 是一个 Windows 优先、本地优先的虚拟陪伴应用。当前版本提供 Messenger 与经典卡片两套 Avalonia 桌面界面、SQLite 对话与长期记忆、可编辑角色卡、附件和表情包、OpenAI-compatible 流式模型、本地 llama.cpp 文字/图片理解以及本地或在线语音识别。
+Pry 是一个 Windows 优先、本地优先的虚拟陪伴应用。当前 `v0.1.0` 候选版以统一 `PryMessengerWindow` 桌面界面与 **Narrator v2** 持续叙事引擎为核心，提供 SQLite 对话与长期记忆、可编辑角色卡、多气泡自然切分、原生多模态看图 / 视觉桥接 / 文档附件（TXT/CSV/DOCX）/ 表情包、本地 DPAPI 加密 API 密钥管理、在线一致性备份与隔离目录恢复、OpenAI-compatible 流式模型以及本地/在线语音识别。
 
-Pry 的长期方向不是传统的一问一答 AI 聊天工具，而是以角色为核心的虚拟陪伴空间。角色将拥有可编辑的头像互动与戳一戳回应，可以在用户空闲且允许时主动发起话题；角色切换也会同步改变软件主题、视觉资源和桌宠表现。详细需求见 [角色驱动陪伴能力](docs/role-driven-companion.md)。
+Pry 的长期方向不是传统的一问一答 AI 聊天工具，而是以角色为核心的虚拟陪伴空间。角色拥有可编辑的头像互动与戳一戳回应、显式续聊与受控主动联系、持续处境与认知演化。详细需求见 [角色驱动陪伴能力](docs/role-driven-companion.md)。
 
 ## 当前状态
 
-- **2026-10-21 架构重构主线**：以 HDS 启发的持续叙事统一角色处境、回应决策与表达。所有 Agent 从 [共同计划入口](docs/plans/README.md) 阅读 [项目总计划](docs/plans/PROJECT_PLAN.md) 和 [v4 架构重写计划](docs/plans/Pry_HDS_Rewrite_Architecture_Plan_v4.md)。研究与计划已交付，产品实现尚未切换。
+- **v0.1.0 API-ready 候选（`release/v4-closure`）**：
+  - 默认且唯一回复引擎为 **Narrator v2**（HDS 启发的持续叙事与结构化提案）；旧回复链与旧 `MainWindow` 已按 `HDS-010` 从生产程序集中完整退役，历史可构建快照保留在分支 `archive/legacy-chain-last-buildable`（`d82cd2d`）。
+  - 业务数据、模型生命周期、本机 DPAPI 凭据、在线备份/恢复和服务端策略由内嵌 `Pry.Api` 负责；桌面端通过 `Pry.Client` 使用 HTTP/JSON/SSE，不直接读写 SQLite 或管理模型进程。
+  - **本地 1.7B 小模型专项适配**已明确延后至 `v0.1.0` 之后的独立补丁；本地模型配置与运行时支持保留，推荐使用 OpenAI-compatible 远端 API（如 DeepSeek 等）或更高参数本地多模态模型。
+  - 尚未包含的远期能力：正式安装器与代码签名、长对话虚拟化、桌宠渲染动画。
 
-- 当前正式版本为 `v0.0.2`，项目已从最小原型进入可分发预览阶段。
-- 业务数据、模型生命周期和服务端策略由内嵌 `Pry.Api` 负责；桌面端通过 `Pry.Client` 使用 HTTP/JSON/SSE，不直接读写 SQLite 或管理模型进程。
-- Messenger 与经典窗口的集中人工验收已经完成，不再把历史上的笼统“待人工验收”视为当前阻塞项。后续发现的视觉、DPI、交互或设备问题会按独立可复现缺陷处理。
-- 当前开发版已经接入正式 Pry 图标；现有 v0.0.2 下载包早于该改动，下一补丁版本重新打包后才会携带新图标。
-- 尚未完成的主要工程项是统一下一发行基线、正式安装器与签名、长对话虚拟化、诊断导出和桌宠渲染。
-- 已确认的下一阶段产品能力包括头像互动、可编辑戳一戳对话、空闲主动话题，以及随角色卡切换的主题和桌宠体验。
-
-当前任务、负责人、依赖和发行边界见 [共享总计划](docs/plans/PROJECT_PLAN.md)；上面的旧版本与能力说明不能当作新架构的完成证明。开发者另读 [前后端文档索引](docs/README.md)；已经发生过的集成故障及防复发规则见 [工程踩坑记录](docs/engineering-pitfalls.md)。根目录同名计划仅作入口，历史台账见 [历史索引](docs/plans/HISTORY.md)。
+当前任务、验证证据与发布边界见 [共享总计划](docs/plans/PROJECT_PLAN.md)、[v4 架构重写计划](docs/plans/Pry_HDS_Rewrite_Architecture_Plan_v4.md) 与 [旧主链退役登记](docs/legacy-chain-deprecation.md)。开发者另读 [前后端文档索引](docs/README.md) 与 [工程踩坑记录](docs/engineering-pitfalls.md)。根目录同名计划仅作入口，历史台账见 [历史索引](docs/plans/HISTORY.md)。
 
 ## 从源码构建
 
@@ -101,12 +98,12 @@ Remove-Item Env:Pry__DataDirectory
 
 ## 选择 Release 发行包
 
-v0.0.2 提供两种 Windows x64 ZIP，都不包含模型权重，也不包含聊天记录、用户素材、密钥或日志。
+`v0.1.0` 提供两种 Windows x64 ZIP，都不包含模型权重，也不包含聊天记录、用户素材、密钥或日志。
 
 | 发行包 | 包含内容 | 使用前需要 | 适合用户 |
 |---|---|---|---|
-| `Pry-v0.0.2-win-x64-lite.zip` | Pry、.NET/ASP.NET Core 运行时、CUDA llama.cpp 本地推理运行库 | 解压后直接启动；本地推理需另配模型 | 希望少安装环境、接受较大下载的用户 |
-| `Pry-v0.0.2-win-x64-minimal.zip` | Pry 程序与必要应用依赖 | [.NET 10 ASP.NET Core Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)；本地推理再安装 llama.cpp 和模型 | 已有运行环境、使用在线兼容 API，或希望自行管理依赖的用户 |
+| `Pry-v0.1.0-win-x64-lite.zip` | Pry、.NET/ASP.NET Core 运行时、CUDA llama.cpp 本地推理运行库 | 解压后直接启动；本地推理需另配模型 | 希望少安装环境、接受较大下载的用户 |
+| `Pry-v0.1.0-win-x64-minimal.zip` | Pry 程序与必要应用依赖 | [.NET 10 ASP.NET Core Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)；本地推理再安装 llama.cpp 和模型 | 已有运行环境、使用在线兼容 API，或希望自行管理依赖的用户 |
 
 两种包解压后都从 `Pry.App.exe` 启动。`minimal` 启动时如提示缺少 `Microsoft.NETCore.App` 或 `Microsoft.AspNetCore.App` 10.x，请安装上表链接中 Windows x64 的 ASP.NET Core Runtime；不需要安装整套 .NET SDK。
 
@@ -141,10 +138,10 @@ v0.0.2 提供两种 Windows x64 ZIP，都不包含模型权重，也不包含聊
 
 ```powershell
 # 先执行 Release 构建、完整测试和仓库检查，再生成 lite + minimal
-.\scripts\package-release.ps1 -Version 0.0.2
+.\scripts\package-release.ps1 -Version 0.1.0
 ```
 
-输出位于 `artifacts/releases/v0.0.2/`。默认不生成完整模型包；模型权重体积很大，而且需要单独审核许可与分发渠道。
+输出位于 `artifacts/releases/v0.1.0/`。默认不生成完整模型包；模型权重体积很大，而且需要单独审核许可与分发渠道。
 
 独立后端用于 API 调试或其他客户端接入，本身没有桌面窗口：
 

@@ -186,7 +186,6 @@ public sealed class NarrativeMemoryProductionTests
 
     [Theory]
     [InlineData("narrator")]
-    [InlineData("legacy")]
     public async Task Explicit_forgetting_while_provider_is_in_flight_rejects_the_old_memory_based_proposal(string replyEngine)
     {
         await using var host = await Fixture.CreateAsync(Token, replyEngine: replyEngine);
@@ -210,7 +209,6 @@ public sealed class NarrativeMemoryProductionTests
 
     [Theory]
     [InlineData("narrator")]
-    [InlineData("legacy")]
     public async Task Explicit_forgetting_after_prepare_is_rechecked_before_actual_history_delivery(string replyEngine)
     {
         await using var host = await Fixture.CreateAsync(Token, deliveryDelayMs: 2500, replyEngine: replyEngine);

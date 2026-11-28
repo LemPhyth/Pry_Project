@@ -75,12 +75,9 @@ public sealed partial class App : Application
         var api = new PryBackendClient(_backendHttpClient ?? throw new InvalidOperationException("本地 API 客户端尚未建立。"));
         var preferences = await api.GetPreferencesAsync();
         // Both historical layout preferences open the new unified companion workspace.
-        _mainWindow = new PryMessengerWindow(api);
-        switch (_mainWindow)
-        {
-            case PryMessengerWindow messenger: messenger.RestartRequested += () => RestartFrontendAsync(desktop); break;
-            case MainWindow classic: classic.RestartRequested += () => RestartFrontendAsync(desktop); break;
-        }
+        var messenger = new PryMessengerWindow(api);
+        messenger.RestartRequested += () => RestartFrontendAsync(desktop);
+        _mainWindow = messenger;
         desktop.MainWindow = _mainWindow.HostWindow;
     }
 
@@ -172,44 +169,15 @@ public sealed partial class App : Application
 
     private async Task AskExitAsync(IClassicDesktopStyleApplicationLifetime desktop)
     {
-        if (_mainWindow is null) return; _mainWindow.ShowFromTray();
-        if (_mainWindow is PryMessengerWindow messenger)
-        {
-            var result = await PryMessengerConfirmDialog.ShowAsync(messenger, "退出 Pry", "退出 Pry",
-                ExitNotice,
-                [
-                    new("cancel", "取消"),
-                    new("exit", "退出", Destructive: true)
-                ], messenger.AccentColor);
-            if (!Services.TrayExit.IsConfirmed(result)) return;
-            await Services.TrayExit.RunAsync(
-                () => _mainWindow!.PrepareForExitAsync(true),
-                DisposeBackendAsync,
-                () => _trayIcon!.IsVisible = false,
-                () => desktop.Shutdown());
-            return;
-        }
-        var dialog = new Window { Title = "退出 Pry", Width = 540, Height = 280, Background = Avalonia.Media.Brushes.Transparent, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var exit = new Button { Content = "退出", Classes = { "primary" } }; var cancel = new Button { Content = "取消" }; var confirmed = false;
-        exit.Click += (_, _) => { confirmed = true; dialog.Close(); }; cancel.Click += (_, _) => dialog.Close();
-        dialog.KeyDown += (_, args) =>
-        {
-            if (args.Key == Key.Escape) { args.Handled = true; dialog.Close(); }
-            else if (args.Key == Key.Enter) { args.Handled = true; confirmed = true; dialog.Close(); }
-        };
-        var message = new StackPanel
-        {
-            Spacing = 10,
-            Children =
-            {
-                new TextBlock { Text = "退出 Pry", FontSize = 17, FontWeight = Avalonia.Media.FontWeight.SemiBold },
-                new TextBlock { Text = ExitNotice, FontWeight = Avalonia.Media.FontWeight.SemiBold }
-            }
-        };
-        var messageCard = CreateDialogCard(message);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, exit } };
-        dialog.Content = CreateDialogSurface(PryMessengerWindow.CreateCompactDialogLayout(messageCard, actions));
-        await dialog.ShowDialog(_mainWindow.HostWindow); if (!confirmed) return;
+        if (_mainWindow is not PryMessengerWindow messenger) return;
+        messenger.ShowFromTray();
+        var result = await PryMessengerConfirmDialog.ShowAsync(messenger, "退出 Pry", "退出 Pry",
+            ExitNotice,
+            [
+                new("cancel", "取消"),
+                new("exit", "退出", Destructive: true)
+            ], messenger.AccentColor);
+        if (!Services.TrayExit.IsConfirmed(result)) return;
         await Services.TrayExit.RunAsync(
             () => _mainWindow!.PrepareForExitAsync(true),
             DisposeBackendAsync,

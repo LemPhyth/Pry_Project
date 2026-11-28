@@ -39,24 +39,6 @@ public sealed class CoreTests
     }
 
     [Fact]
-    public async Task Structured_reply_plan_uses_schema_grammar_for_non_thinking_models()
-    {
-        var handler = new CapturingHttpHandler();
-        using var client = new HttpClient(handler);
-        var model = new OpenAiCompatibleChatModel(client, new ModelProfile
-        {
-            Id = "instruct", DisplayName = "Instruct", BaseUrl = "http://localhost/v1", EnableThinking = false
-        });
-
-        await foreach (var _ in model.StreamAsync("system",
-                           [new ChatMessage(1, "chat", ChatRole.User, "你好", DateTimeOffset.UtcNow)], null,
-                           new ChatRequestOptions(StructuredReplyPlan: true), TestContext.Current.CancellationToken)) { }
-
-        using var payload = JsonDocument.Parse(handler.RequestBody);
-        Assert.True(payload.RootElement.TryGetProperty("response_format", out _));
-    }
-
-    [Fact]
     public void Model_runtime_failure_classifies_cuda_out_of_memory_without_exposing_diagnostics()
     {
         var error = ModelRuntimeException.FromProcessExit(1,
@@ -309,93 +291,6 @@ public sealed class CoreTests
     }
 
     [Fact]
-    public async Task Reply_planner_delivers_text_attachment_content_to_the_chat_model()
-    {
-        var root = Path.Combine(Path.GetTempPath(), $"pry-planner-{Guid.NewGuid():N}");
-        var databasePath = Path.Combine(root, "memory.db");
-        Directory.CreateDirectory(root);
-        try
-        {
-            var database = new MemoryDatabase(databasePath); await database.InitializeAsync(TestContext.Current.CancellationToken);
-            await database.AddMessageAsync("chat", ChatRole.User, "这个文件写了什么？", null, TestContext.Current.CancellationToken);
-            var model = new FakeChatModel(new ModelProfile { Id = "text", DisplayName = "Text" }, "{\"messages\":[{\"type\":\"text\",\"content\":\"看到了\",\"stickerId\":null}]}");
-            var catalog = new StickerCatalog(Path.Combine(root, "missing.json"), Path.Combine(root, "stickers"));
-            await catalog.LoadAsync(TestContext.Current.CancellationToken);
-            var planner = new ReplyPlanner(database, new PromptBuilder(), new ModelRouter([model], "text"),
-                new CharacterDefinition { Id = "c", Name = "星", Identity = "陪伴者", Personality = "温柔", SpeechStyle = "简洁" },
-                new RuntimeState(), catalog);
-
-            await planner.PlanAsync("chat", "这个文件写了什么？\n[附件：说明.txt]\n附件里的关键正文", [], new TurnTakingSettings(), TestContext.Current.CancellationToken);
-
-            Assert.Contains("附件里的关键正文", Assert.Single(model.LastMessages, x => x.Role == ChatRole.User).Content);
-            Assert.Contains("必须先阅读再回答", model.LastSystemPrompt);
-        }
-        finally
-        {
-            SqliteTestPools.Clear(databasePath);
-            if (Directory.Exists(root)) Directory.Delete(root, true);
-        }
-    }
-
-    [Fact]
-    public async Task Reply_planner_accepts_simplified_json_from_thinking_models()
-    {
-        var root = Path.Combine(Path.GetTempPath(), $"pry-plan-json-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(root);
-        try
-        {
-            var database = new MemoryDatabase(Path.Combine(root, "memory.db"));
-            await database.InitializeAsync(TestContext.Current.CancellationToken);
-            await database.AddMessageAsync("chat", ChatRole.User, "测试", null, TestContext.Current.CancellationToken);
-            var model = new FakeChatModel(new ModelProfile { Id = "text", DisplayName = "Text" },
-                "```json\n[{\"content\":\"思考链路正常\"}]\n```");
-            var catalog = new StickerCatalog(Path.Combine(root, "missing.json"), Path.Combine(root, "stickers"));
-            await catalog.LoadAsync(TestContext.Current.CancellationToken);
-            var planner = new ReplyPlanner(database, new PromptBuilder(), new ModelRouter([model], "text"),
-                new CharacterDefinition { Id = "c", Name = "星", Identity = "陪伴者", Personality = "温柔", SpeechStyle = "简洁" },
-                new RuntimeState(), catalog);
-
-            var result = await planner.PlanAsync("chat", "测试", [], new TurnTakingSettings(), TestContext.Current.CancellationToken);
-
-            Assert.Equal("思考链路正常", Assert.Single(result).Content);
-        }
-        finally
-        {
-            SqliteTestPools.Clear(Path.Combine(root, "memory.db"));
-            if (Directory.Exists(root)) Directory.Delete(root, true);
-        }
-    }
-
-    [Fact]
-    public async Task Turn_cancellation_drains_generation_before_returning()
-    {
-        var root = Path.Combine(Path.GetTempPath(), $"pry-cancel-{Guid.NewGuid():N}"); Directory.CreateDirectory(root);
-        try
-        {
-            var database = new MemoryDatabase(Path.Combine(root, "memory.db")); await database.InitializeAsync(TestContext.Current.CancellationToken);
-            await database.EnsureConversationAsync("chat", "c", TestContext.Current.CancellationToken);
-            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var model = new FakeChatModel(new ModelProfile { Id = "text", DisplayName = "Text" }, "unused", started, true);
-            var catalog = new StickerCatalog(Path.Combine(root, "missing.json"), Path.Combine(root, "stickers")); await catalog.LoadAsync(TestContext.Current.CancellationToken);
-            var character = new CharacterDefinition { Id = "c", Name = "星", Identity = "陪伴者", Personality = "温柔", SpeechStyle = "简洁" };
-            var planner = new ReplyPlanner(database, new PromptBuilder(), new ModelRouter([model], "text"), character, new RuntimeState(), catalog);
-            await using var manager = new ConversationTurnManager(database, planner, new InterruptClassifier(catalog),
-                new TurnTakingSettings(), "chat", "c");
-            await manager.SubmitUserInputAsync(new UserInputPart("请回答这个问题"), true, TestContext.Current.CancellationToken);
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
-
-            await manager.CancelAndDrainAsync(TestContext.Current.CancellationToken);
-
-            Assert.Equal(TurnState.Idle, manager.State);
-            Assert.Single(await database.GetRecentMessagesAsync("chat", 10, TestContext.Current.CancellationToken));
-        }
-        finally
-        {
-            SqliteTestPools.Clear(Path.Combine(root, "memory.db")); if (Directory.Exists(root)) Directory.Delete(root, true);
-        }
-    }
-
-    [Fact]
     public async Task Configured_sense_voice_model_can_run_offline()
     {
         var modelDirectory = Environment.GetEnvironmentVariable("PRY_TEST_SENSEVOICE_MODEL_DIR");
@@ -415,19 +310,6 @@ public sealed class CoreTests
             Assert.NotNull(await recognizer.RecognizeAsync(path, TestContext.Current.CancellationToken));
         }
         finally { if (File.Exists(path)) File.Delete(path); }
-    }
-
-    [Fact]
-    public void Expression_protocol_only_accepts_known_stickers()
-    {
-        var sticker = new StickerDefinition { Id = "happy", Name = "开心", FilePath = "unused.png", Enabled = true };
-        var content = "[PRY_EXPRESSION]{\"emotion\":\"开心\",\"intensity\":0.8,\"stickerId\":\"happy\",\"live2dExpression\":\"happy\",\"live2dMotion\":null}[/PRY_EXPRESSION]\n欢迎回来。";
-        var (intent, text) = ExpressionProtocolParser.ParseHeader(content, [sticker]);
-        Assert.Equal("happy", intent?.StickerId);
-        Assert.Equal("欢迎回来。", text);
-
-        var (invalid, _) = ExpressionProtocolParser.ParseHeader(content.Replace("happy\",\"live2d", "missing\",\"live2d"), [sticker]);
-        Assert.Null(invalid?.StickerId);
     }
 
     private sealed class FakeChatModel(ModelProfile profile, string response, TaskCompletionSource? started = null,

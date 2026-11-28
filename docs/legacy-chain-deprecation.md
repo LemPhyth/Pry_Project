@@ -61,3 +61,26 @@ git -C C:/Users/24782/Desktop/Pry_Project worktree add --detach <空目录> arch
 - 新链没有任何生产调用方（`src/Pry.Core/Narrative/` 装配器与 `NarrativeRoundRunner` 零生产接线；`grep -rn "Pry.Core.Narrative" src/` 在 `Conversation/`、`TurnTaking/`、`Intelligence/`、`Pry.Api` 零命中），因此「替代」这一步今天没达成。
 - 真实模型对照零读数（等作者一句「可以跑」）。
 - §4 第 2、3、4 项全部未开始，按顺序押在处置表之后。
+
+---
+
+## 6. HDS-010 退役落地与判据重基线（2026-11-28 · `release/v4-closure` 候选）
+
+按作者 2026-11-28 拍定的 Option A 结案范围（API 版 Narrator v2 单引擎结案、`0.1.0` 候选、本地 1.7B 适配留待后续补丁、`archive/legacy-chain-last-buildable` 保持原位不动），§4 四项交付物已在 `release/v4-closure` 落齐：
+
+1. **快照锚点复核**：`archive/legacy-chain-last-buildable` 仍精确指向 `d82cd2d182e3c433939588ac79f82f04cbeda151`（零移动、未改写）。
+2. **已移除的 31 个旧主链生产文件**（Core 24 / Api 4 / App 3）：
+   - `Pry.Core`：`Conversation/ConversationService.cs`；`TurnTaking/{ConversationTurnManager,ReplyPlanner,ModelReplyFormat,VisibleReply}.cs`；`Runtime/{TurnScheduler,TurnGates,ReplyNecessity,MessageIntervalStats,IdleBackoffController,RuntimeDefaults}.cs`；`Intelligence/{BehaviorPlanner,ReplyGenerationRenderer,CharacterIntelligenceService,SituationReader,SituationSnapshot,IdentitySnapshot,MoodState,RelationshipState}.cs`；`Expression/{ExpressionProtocolParser,ExpressionService,ExpressionLearner,ExpressionSelector,ExpressionRetriever}.cs`。同时裁剪 `CharacterStateService.cs`（仅留持久化记录 `CharacterStateRecord`）、`BehaviorPattern.cs`（仅留持久化记录）、`BehaviorDecision.cs`（仅留 `ResponseIntent`）、`PromptBuilder.cs`、`OpenAiCompatibleChatModel.cs`（移除 `ReplyPlanResponseFormat`）与 `ConversationRuntime.cs`（移除 MaiBot 触发链，保留共享的输入缓冲、打断、围栏与投递壳）。
+   - `Pry.Api`：`Runtime/CharacterIntelligenceGateway.cs`、`Services/{ProactiveScheduler,ProactiveMessageGenerator,ExpressionDrainService}.cs`；移除 `RuntimeAdapters.ReplyPlannerComposer`；`ReplyEngineOptions` 与 `ConversationSessionService` / `ExpressionFeedbackService` / `ProactivePolicyController` / `Program.cs` 收敛为 Narrator v2 唯一引擎（不再支持 `legacy` / `legacy-scene`）。
+   - `Pry.App`：`MainWindow.axaml`、`MainWindow.axaml.cs`、`Services/RemoteConversationTurnManager.cs`；`App.axaml.cs` 仅保留统一主窗口 `PryMessengerWindow`。
+3. **打包形状门（先红后绿凭证）**：`tests/Pry.Api.Tests/LegacyChainRetirementAssemblyGateTests.cs` 使用 `System.Reflection.Metadata.PEReader/MetadataReader` 直接扫描盘上 `Pry.Core.dll`、`Pry.Api.dll`、`Pry.App.dll`（以及指定 `PRY_PUBLISH_DIR` 时的 `dotnet publish` 产物）：
+   - **删除前红凭证**：在删除旧主链前运行，3 项正向探针（`NarrativeRoundRunner`、`NarrativeHost`、`PryMessengerWindow`）全过，实测抓出全部 **31 个**未退役旧链类型并失败。
+   - **删除后绿凭证**：删除旧链并重新编译后运行，0 个旧链类型命中，3 项正向探针全过，通过；并在独立干净 `dotnet publish` 产物目录（设置 `PRY_PUBLISH_DIR`）复测通过。
+4. **判据账重基线（v4 §14.2 逐项处置）**：
+   - **删除的 17 个旧链专属测试文件**：
+     - `Pry.Core.Tests`（7）：`RuntimeTriggerTests.cs`、`RuntimeTriggerIntegrationTests.cs`（旧假设退役：MaiBot 必要性/频率/退避触发链）；`CharacterIntelligenceTests.cs`（旧假设退役：`BehaviorPlanner`/`CharacterIntelligenceService` 先行决策，连续状态语义已由 Narrator v2 连续性测试接管）；`ExpressionSystemTests.cs`、`LearningSafetyTests.cs`（旧假设退役：旧表达学习器，产品语义已由 `NarrativeContinuityManagementTests` / `NarrativeContinuityCommitTests` 接管）；`ModelReplyFormatTests.cs`、`UnansweredTurnShapeTests.cs`（旧假设退役：旧 `ReplyPlanner` 响应格式与 `……` 占位，产品语义已由 `ModelNarratorTests` / `ModelNarratorV2Tests` 接管）。
+     - `Pry.Api.Tests`（9）：`CharacterIntelligenceSeamTests.cs`、`CharacterIntelligenceLedgerCapBehaviorTests.cs`、`ExplicitExpressionFeedbackTests.cs`、`ExpressionDrainChannelTests.cs`、`PlaceholderDefinitionStaysInCoreTests.cs`、`UnansweredTurnLedgerTests.cs`、`ReplyFrequencyHostPortTests.cs`（旧假设退役：旧内存网关/排空通道/频率门控；显式反馈产品语义继续由改写后的 `ExpressionFeedbackEndpointTests` + `NarrativeContinuityManagementTests` 守护）；`ProactiveGeneratorTests.cs`、`ProactiveSchedulerTests.cs`（旧假设退役：旧主动消息调度/生成，产品语义继续由 `NarrativeIntentProductionTests` / `NarrativeLifeProductionTests` 守护）。
+     - `Pry.App.Tests`（1）：`EventStreamReconnectBanTests.cs`（旧假设退役：已删除的 `RemoteConversationTurnManager`，产品语义继续由 `ConversationEventStreamRunnerTests` / `MessengerEventStreamControllerTests` 守护）。
+   - **保留并改接的测试**：`AutomaticMemoryProductionTests`、`ExpressionFeedbackEndpointTests`、`NarrativeMemoryProductionTests`、`CapabilitySeamWiringTests`、`CoreTests`、`RuntimeComponentTests`、`RuntimeRaceTests`、`NarrativeResponseFormatTests`、`NarrativeProposalVersionTests`、`TestFixtureTeardownLockTests`、`UpstreamProvenanceAndDependencyShapeTests`（同步更新 `licenses/THIRD-PARTY-NOTICES.md`）、`ResourceLimitLedgerCoverageTests`（同步更新 `docs/resource-limit-ledger.md`）、`SessionRestoredSurfaceTests`、`TrayResidencyBoundaryTests`、`ExpressionFeedbackSurfaceTests`。
+   - **新基线读数（Release 0 警告 0 错误）**：总计 **1,830（1,827 通过 / 0 失败 / 3 环境跳过）** = `Pry.Client.Tests` 133/0 + `Pry.App.Tests` 342/0 + `Pry.Api.Tests` 386/0 + `Pry.Core.Tests` 966/0（3 条同名可选环境跳过：`Configured_sense_voice_model_can_run_offline`、`Configured_llama_server_requires_the_child_environment_key`、`Database_file_link_is_rejected_before_the_online_snapshot_can_follow_it`）。
+5. **数据继承**：移除实验期 `reply-engine.txt` 阻断，既有 SQLite `memory.db`（聊天记录、角色卡、长期记忆、偏好设置）升级到 schema v14 后原地保留，不再拒绝启动或要求清库；详见 `NarrativeBoundaryProductionTests.Narrator_default_engine_opens_an_existing_chat_directory_and_preserves_existing_rooms`。

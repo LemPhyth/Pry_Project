@@ -87,7 +87,7 @@ public sealed class CapabilitySeamWiringTests : IAsyncLifetime
         await catalog.LoadAsync(Token);
         built = await ConversationRuntime.CreateAsync(new ConversationRuntimeOptions(conversationId,
             "card-capability", TimeProvider.System, FastSettings(), store, composer,
-            new TransitionalReplyAdvisor(), new StickerInterruptClassifier(new InterruptClassifier(catalog)), sink)
+            new Pry.Api.Narrative.NarrativeAdmissionAdvisor(), new StickerInterruptClassifier(new InterruptClassifier(catalog)), sink)
         {
             CharacterNames = ["小予"]
         }, Token);
@@ -96,7 +96,7 @@ public sealed class CapabilitySeamWiringTests : IAsyncLifetime
 
     private static RuntimeSettings FastSettings() => new()
     {
-        DebounceMs = 40, MaxBufferMs = 400, TypingHoldMs = 80, IncompleteHoldMs = 20, MaxBackoffMs = 160,
+        DebounceMs = 40, MaxBufferMs = 400, TypingHoldMs = 80, IncompleteHoldMs = 20,
         IdleHeartbeatMs = 0, IdleReturnAfterMs = 60_000, EvictAfterIdleMs = 120_000, ProactiveCandidateTtlMs = 60_000,
         Typing = new TypingStyle { Speed = 40, MinDelayMs = 1, MaxDelayMs = 12, Burstiness = 0.2 }
     };

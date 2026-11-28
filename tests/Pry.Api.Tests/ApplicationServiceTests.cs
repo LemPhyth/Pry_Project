@@ -335,7 +335,7 @@ public sealed class ApplicationServiceTests
             TestContext.Current.CancellationToken);
         var media = new MediaAssetStore(configuration);
         await using var sessions = new ConversationSessionService(fixture.Database, runtime, media,
-            NullLogger<ConversationSessionService>.Instance, null, profiles);
+            NullLogger<ConversationSessionService>.Instance, profiles);
         var first = await sessions.ExecuteInteractionAsync("room", new ExecuteInteractionRequest("poke", "gesture-1"),
             TestContext.Current.CancellationToken);
         var replay = await sessions.ExecuteInteractionAsync("room", new ExecuteInteractionRequest("poke", "gesture-1"),
@@ -382,7 +382,7 @@ public sealed class ApplicationServiceTests
         await fixture.Database.EnsureConversationAsync("room", "author-character", TestContext.Current.CancellationToken);
         var media = new MediaAssetStore(configuration);
         await using var sessions = new ConversationSessionService(fixture.Database, runtime, media,
-            NullLogger<ConversationSessionService>.Instance, null, profiles);
+            NullLogger<ConversationSessionService>.Instance, profiles);
         var configurationService = new ConfigurationApplicationService(configuration, runtime, sessions, media,
             fixture.Database, Learning(fixture.Database));
         var network = await configurationService.CreateNetworkModelAsync(new SaveNetworkModelRequest("测试文字模型",

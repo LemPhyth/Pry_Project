@@ -313,7 +313,6 @@ internal static class RuntimeSettingsFactory
         MaxBufferMs = maxBufferMs,
         TypingHoldMs = debounceMs * 2,
         IncompleteHoldMs = debounceMs / 2,
-        MaxBackoffMs = debounceMs * 4,
         IdleHeartbeatMs = 0,
         IdleReturnAfterMs = 60_000,
         EvictAfterIdleMs = 120_000,

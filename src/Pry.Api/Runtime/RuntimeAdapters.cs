@@ -86,36 +86,18 @@ public sealed class DeferredReplyComposer(Func<TurnRequest, CancellationToken, T
     public Task CompleteAsync(string conversationId, TurnIdentity turn) => complete?.Invoke(conversationId, turn) ?? Task.CompletedTask;
 }
 
-/// <summary>
-/// 生成端口：复用现有 ReplyPlanner（Prompt 组装、模型选择、结构化解析都在那一侧）。
-/// Runtime 交出的是 Turn 的事实与建议，拿回的是 ResponsePlan，不关心模型怎么调。
-/// </summary>
-public sealed class ReplyPlannerComposer(ReplyPlanner planner, TurnTakingSettings settings,
-    IMemoryRepository? memory = null, MemoryScope? memoryScope = null) : IReplyComposer
+/// <summary>复用 Core 的插话分类器，把它的结论翻译成 Runtime 的中断强度。</summary>
+public sealed class StickerInterruptClassifier(InterruptClassifier classifier) : IInterruptClassifier
 {
-    public async Task<ResponsePlan> ComposeAsync(TurnRequest request, CancellationToken token)
+    public InterruptAssessment Classify(RuntimeUserInput input, RuntimeObservedState observed)
     {
-        var revision = memory is not null && memoryScope is not null
-            ? (long?)await memory.RevisionAsync(memoryScope, token) : null;
-        var parts = new List<string>();
-        foreach (var input in request.Inputs.Select(x => x.Input).Where(x => x is not null))
+        var kind = classifier.Classify(new UserInputPart(input.Text, input.StickerId,
+            input.SafeAttachments.Select(ToChatAttachment).ToArray()));
+        return kind switch
         {
-            if (!string.IsNullOrWhiteSpace(input!.Text)) parts.Add(input.Text);
-            else if (!string.IsNullOrWhiteSpace(input.StickerId)) parts.Add($"[用户发送表情：{input.StickerId}]");
-            foreach (var attachment in input.SafeAttachments.Where(x => !x.IsImage))
-                parts.Add(await AttachmentTextExtractor.ExtractForPromptAsync(ToChatAttachment(attachment), token));
-        }
-        var combined = string.Join("\n", parts);
-        var planned = await planner.PlanAsync(request.ConversationId, combined, request.ImageReferences, settings, token,
-            request.Advice?.PromptBlock);
-        var messages = planned.Select(x => new RuntimePlannedMessage(x.Sequence, x.Content, x.StickerId)).ToArray();
-        if (messages.Length == 0) return ResponsePlan.Nothing("empty_model_output");
-        return new ResponsePlan(request.Advice?.Intent ?? ResponseIntent.ContinueTopic, messages,
-            Source: MessageSources.ModelReply)
-        {
-            MemoryRevision = revision,
-            InputMessageIds = request.Inputs.Where(x => x.ExistingMessageId.HasValue)
-                .Select(x => x.ExistingMessageId!.Value).Distinct().ToArray()
+            InterruptKind.Backchannel => new InterruptAssessment(InterruptStrength.Backchannel, "backchannel"),
+            InterruptKind.HardInterrupt => new InterruptAssessment(InterruptStrength.Hard, "hard_signal"),
+            _ => new InterruptAssessment(InterruptStrength.Soft, "soft")
         };
     }
 
@@ -127,22 +109,6 @@ public sealed class ReplyPlannerComposer(ReplyPlanner planner, TurnTakingSetting
             RuntimeAttachmentKind.Csv => ChatAttachmentKind.Csv,
             _ => ChatAttachmentKind.Docx
         }, attachment.Name);
-}
-
-/// <summary>复用 Core 的插话分类器，把它的结论翻译成 Runtime 的中断强度。</summary>
-public sealed class StickerInterruptClassifier(InterruptClassifier classifier) : IInterruptClassifier
-{
-    public InterruptAssessment Classify(RuntimeUserInput input, RuntimeObservedState observed)
-    {
-        var kind = classifier.Classify(new UserInputPart(input.Text, input.StickerId,
-            input.SafeAttachments.Select(ReplyPlannerComposer.ToChatAttachment).ToArray()));
-        return kind switch
-        {
-            InterruptKind.Backchannel => new InterruptAssessment(InterruptStrength.Backchannel, "backchannel"),
-            InterruptKind.HardInterrupt => new InterruptAssessment(InterruptStrength.Hard, "hard_signal"),
-            _ => new InterruptAssessment(InterruptStrength.Soft, "soft")
-        };
-    }
 }
 
 /// <summary>

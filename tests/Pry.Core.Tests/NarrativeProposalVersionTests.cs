@@ -92,16 +92,14 @@ public sealed class NarrativeProposalVersionTests
     }
 
     [Fact]
-    public async Task Version_option_does_not_activate_narrative_or_replace_existing_reply_plan()
+    public async Task Version_option_does_not_activate_narrative_schema_without_flag()
     {
         Assert.Equal(1, new ChatRequestOptions().NarrativeProposalVersion);
         using var handler = new CaptureHandler();
-        await Invoke(handler, "local-llama", "http://127.0.0.1:1/v1", new(StructuredReplyPlan: true)
+        await Invoke(handler, "local-llama", "http://127.0.0.1:1/v1", new(StructuredNarrative: false)
             { NarrativeProposalVersion = 2 });
         using var json = JsonDocument.Parse(handler.Body);
-        var contract = json.RootElement.GetProperty("response_format").GetProperty("json_schema");
-        Assert.Equal("reply_plan", contract.GetProperty("name").GetString());
-        Assert.False(contract.GetProperty("schema").GetProperty("properties").TryGetProperty("prose", out _));
+        Assert.False(json.RootElement.TryGetProperty("response_format", out _));
     }
 
     private static void Closed(JsonElement element, params string[] names)

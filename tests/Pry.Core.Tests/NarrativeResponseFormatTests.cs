@@ -73,25 +73,6 @@ public sealed class NarrativeResponseFormatTests
     }
 
     [Theory]
-    [InlineData("local-llama")]
-    [InlineData("openai-compatible")]
-    public async Task Existing_reply_plan_schema_retains_its_name_and_message_shape_when_narrative_is_not_requested(string provider)
-    {
-        using var payload = await CaptureAsync(provider, false, new ChatRequestOptions(StructuredReplyPlan: true));
-        var contract = payload.RootElement.GetProperty("response_format").GetProperty("json_schema");
-        Assert.Equal("reply_plan", contract.GetProperty("name").GetString());
-        var schema = contract.GetProperty("schema");
-        Assert.False(schema.TryGetProperty("anyOf", out _));
-        var properties = schema.GetProperty("properties");
-        Assert.False(properties.TryGetProperty("prose", out _));
-        var messages = properties.GetProperty("messages");
-        Assert.Equal("array", messages.GetProperty("type").GetString());
-        Assert.Equal(1, messages.GetProperty("minItems").GetInt32());
-        Assert.Equal(6, messages.GetProperty("maxItems").GetInt32());
-        Assert.Equal("object", messages.GetProperty("items").GetProperty("type").GetString());
-    }
-
-    [Theory]
     [InlineData(0, 1)]
     [InlineData(37, 37)]
     [InlineData(10000, 128)]

@@ -81,32 +81,21 @@ public sealed class ExpressionFeedbackSurfaceTests
     public void Only_the_click_itself_can_mark_a_reaction_explicit()
     {
         var sources = ProductionSources();
-        var explicitWriters = sources.Where(pair =>
-            pair.Text.Contains("FeedbackIsExplicit = true", StringComparison.Ordinal)).ToArray();
+        // 旧版内存网关 CharacterIntelligenceGateway 已随 HDS-010 退役，不再存在自动推测表态的旁路。
+        Assert.DoesNotContain(sources, pair => pair.Text.Contains("FeedbackIsExplicit = true", StringComparison.Ordinal));
 
-        var gateway = Assert.Single(explicitWriters);
-        Assert.EndsWith("CharacterIntelligenceGateway.cs", gateway.Path, StringComparison.Ordinal);
-        Assert.Contains("ReportExplicitFeedbackAsync", gateway.Text, StringComparison.Ordinal);
-
-        // 认可的那份形状只能来自那一条气泡里真的出现过的说法，并且由那一下点击决定方向。
-        Assert.Contains("AcceptedExpressionStyles = approved ? shapes : []", gateway.Text, StringComparison.Ordinal);
-        Assert.Contains("RejectedExpressionStyles = approved ? [] : shapes", gateway.Text, StringComparison.Ordinal);
-        Assert.Contains("ExpressionLearner.ShapesIn(receipt.Text)", gateway.Text, StringComparison.Ordinal);
-
-        // 反馈入口第一次有生产调用者，而且只有这一个。
-        Assert.Equal(1, sources.Sum(pair => Occurrences(pair.Text, ".ObserveFeedbackAsync(")));
+        var feedbackService = Read("src", "Pry.Api", "Services", "ExpressionFeedbackService.cs");
+        Assert.Contains("ExplicitExpressionFeedback", feedbackService, StringComparison.Ordinal);
+        Assert.Contains("SetNarrativeFeedbackAsync", feedbackService, StringComparison.Ordinal);
     }
 
     /// <summary>§3.4 点名的两条界：对不上就拒，不许退化成"按最近一轮归属"；也不许给反馈加第七个外发方法。</summary>
     [Fact]
     public void Attribution_refuses_instead_of_guessing_and_adds_no_new_egress()
     {
-        var gateway = Read("src", "Pry.Api", "Runtime", "CharacterIntelligenceGateway.cs");
-        Assert.Contains("_receipts.TryGetValue(messageId, out receipt)", gateway, StringComparison.Ordinal);
-        Assert.Contains("ReceiptLimit", gateway, StringComparison.Ordinal);
-        // 任何"取最新那一条凭据"的写法都是把这刀退回 DEF-P3SEAM-02 花一整刀拆掉的形状。
-        Assert.DoesNotContain("_receiptOrder[^", gateway, StringComparison.Ordinal);
-        Assert.DoesNotContain("LatestTurn", gateway, StringComparison.Ordinal);
+        var feedbackService = Read("src", "Pry.Api", "Services", "ExpressionFeedbackService.cs");
+        Assert.Contains("ExpressionFeedbackErrorCodes.NotAttributable", feedbackService, StringComparison.Ordinal);
+        Assert.DoesNotContain("LatestTurn", feedbackService, StringComparison.Ordinal);
 
         // 端口形状冻结：表态走新增的 Api 服务，不是 sink 的第七个方法。
         var egress = typeof(IRuntimeOutputSink).GetMethods();
@@ -160,7 +149,6 @@ public sealed class ExpressionFeedbackSurfaceTests
         foreach (var relative in new[]
         {
             Path.Combine("src", "Pry.Api", "Services", "ExpressionFeedbackService.cs"),
-            Path.Combine("src", "Pry.Api", "Runtime", "CharacterIntelligenceGateway.cs"),
             Path.Combine("src", "Pry.Api", "Controllers", "ChatController.cs")
         })
         {
@@ -168,8 +156,8 @@ public sealed class ExpressionFeedbackSurfaceTests
             Assert.DoesNotContain("DrainAsync(", Read(relative), StringComparison.Ordinal);
         }
 
-        // 排空仍然只有宿主那一个后台调用者。
-        Assert.Equal(1, Occurrences(Read("src", "Pry.Api", "Services", "ExpressionDrainService.cs"), "DrainAsync("));
+        // 旧的后台队列排空服务已随 HDS-010 退役，Narrator 反馈直接落盘 SQLite。
+        Assert.False(File.Exists(Path.Combine(RepositoryRoot(), "src", "Pry.Api", "Services", "ExpressionDrainService.cs")));
     }
 
     /// <summary>

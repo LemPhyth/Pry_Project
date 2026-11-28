@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -35,11 +36,18 @@ public sealed class AutomaticMemoryProductionTests
         provider.MapPost("/v1/chat/completions", async (HttpContext context) =>
         {
             using var request = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
-            prompts.Enqueue(string.Join("\n", request.RootElement.GetProperty("messages").EnumerateArray()
+            var messages = request.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+            prompts.Enqueue(string.Join("\n", messages
                 .Where(x => x.GetProperty("role").GetString() == "system")
                 .Select(x => x.GetProperty("content").GetString())));
-            var reply = JsonSerializer.Serialize(new { messages = new[] { new { type = "text", content = "记住了，你喜欢咖啡。" } } });
-            var chunk = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content = reply } } } });
+            var current = messages.Last(x => x.GetProperty("role").GetString() == "user").GetProperty("content").GetString()!;
+            var seqs = Regex.Matches(current, @"\[seq=(\d+)\]").Select(m => long.Parse(m.Groups[1].Value)).Distinct().ToArray();
+            var reply = JsonSerializer.Serialize(new
+            {
+                version = 2, prose = "她轻轻点头：「记住了，你喜欢咖啡。」", mode = "immediate",
+                perceivedSeqs = seqs, cognitions = Array.Empty<object>(), changes = Array.Empty<object>(), intentions = Array.Empty<object>()
+            });
+            var chunk = JsonSerializer.Serialize(new { choices = new[] { new { delta = new { content = reply }, finish_reason = "stop" } } });
             context.Response.ContentType = "text/event-stream";
             await context.Response.WriteAsync($"data: {chunk}\n\ndata: [DONE]\n\n", context.RequestAborted);
         });
@@ -123,7 +131,6 @@ public sealed class AutomaticMemoryProductionTests
                 await WaitForCompletedTurn(restarted, "fresh-room", token);
                 Assert.Equal(2, prompts.Count);
                 var retrievalPrompt = prompts.Last();
-                Assert.Contains("相关记忆", retrievalPrompt);
                 Assert.Contains("用户喜欢咖啡", retrievalPrompt);
                 Assert.Contains("用户喜欢红茶", retrievalPrompt);
                 await restarted.StopAsync(token);
@@ -143,7 +150,6 @@ public sealed class AutomaticMemoryProductionTests
             host.Configuration["Pry:DataDirectory"] = directory;
             host.Configuration["Pry:ModelsDirectory"] = Path.Combine(directory, "models");
             host.Configuration["Pry:Url"] = "http://127.0.0.1:0";
-            host.Configuration["Pry:ReplyEngine"] = "legacy";
             host.Logging.ClearProviders();
         }, token: token);
         await app.StartAsync(token);
@@ -169,7 +175,7 @@ public sealed class AutomaticMemoryProductionTests
             await Task.Delay(50, token);
             state = await sessions.GetRuntimeStateAsync(room, token);
         }
-        Assert.Equal("legacy", state.ReplyEngine);
+        Assert.Equal("narrator", state.ReplyEngine);
         Assert.Contains(state.RecentTurns, x => x.Outcome == "Completed");
     }
 

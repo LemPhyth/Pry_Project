@@ -45,7 +45,7 @@ Copies of the licenses currently bundled for optional components are stored besi
 
 The complete Qwen Research and FunASR model license texts are stored beside this notice. Apache-2.0 is included at the package root and with Qwen3-1.7B; the llama.cpp MIT text is also stored beside this notice. NVIDIA's current CUDA Toolkit EULA is linked above and applies to its redistributable DLLs.
 
-The v0.0.2 public package does not contain model weights. Any future package that contains Qwen2.5-VL-3B is restricted to non-commercial distribution under its model license.
+The v0.1.0 public package does not contain model weights. Any future package that contains Qwen2.5-VL-3B is restricted to non-commercial distribution under its model license.
 
 ## Upstream code reused in Pry
 
@@ -71,44 +71,13 @@ Release packaging must include that directory.
 
 | Pry file | Upstream source (`repo@commit:path`) | Type | Verified |
 |---|---|---|---|
-| `src/Pry.Core/Runtime/MessageIntervalStats.cs` | `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/runtime.py` (`_record_external_message_interval`, `_prune_recent_external_message_intervals`, `_get_recent_average_external_message_interval`) | ported | 2026-09-23 |
-| `src/Pry.Core/Runtime/ReplyNecessity.cs` | `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/reply_necessity.py` (`score_reply_necessity` and helpers) | ported | 2026-09-23 |
-| `src/Pry.Core/Runtime/TurnGates.cs` | `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/turn_gates.py`, `src/maisaka/mode_policy.py`, `src/maisaka/runtime.py` (`_get_message_trigger_threshold`) | ported | 2026-09-23 |
-| `src/Pry.Core/Runtime/IdleBackoffController.cs` | `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/idle_backoff.py`, `src/maisaka/mode_policy.py` | ported | 2026-09-23 |
-| `src/Pry.Core/Runtime/TurnScheduler.cs` | `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/turn_scheduler.py` (`schedule_message_turn` gate ordering only; the surrounding state fences are Pry-original) | mechanism | 2026-09-23 |
 
-The four `ported` files carry a provenance header naming the upstream repo,
-commit and path. `TurnScheduler.cs` borrowed only the order of the gate chain,
-so its source is recorded in this table and in its own type documentation
-rather than in a header.
+As of HDS-010 (legacy reply chain retirement), all five legacy MaiBot/MaiCore runtime trigger files (`MessageIntervalStats.cs`, `ReplyNecessity.cs`, `TurnGates.cs`, `IdleBackoffController.cs`, `TurnScheduler.cs`) have been removed from active production builds and are preserved only in the historical snapshot branch `archive/legacy-chain-last-buildable` (`d82cd2d182e3c433939588ac79f82f04cbeda151`). The upstream GPL-3.0 license copy remains retained under `licenses/upstream/MaiBot_fb4a8bd917d6fe373df9e3c22289d229e7f1b344/LICENSE` for archival provenance.
 
-**Parameter provenance — re-checked 2026-09-23 against the upstream files at the
-locked commit.** The scoring layers, curve shapes and most numeric magnitudes in
-`ReplyNecessity.cs` and `MessageIntervalStats.cs` were taken from upstream's
-source-level constants. Pry changed only three of them — the trigger score
-(80 → 70), the private-chat / focus relevance (40 → 45) and the interval sample
-window (1800 s → 900 s) — and left the rest equal to upstream. §4.3 of
-`docs/upstream-license-compatibility.md` forbids importing group-chat tuned
-thresholds, so these values are recorded here as **upstream-derived and
-uncalibrated**, not as Pry parameters. Consequently none of them is a release
-default: the whole trigger chain ships inert (`ReplyTriggerMode.MessageCount`,
-frequency 1.0, private chat) — which is also upstream's own shipping posture
-(`official_configs.py:537-614`: `reply_trigger_mode = "frequency"`, talk
-frequencies default to 1).
+### Retired upstream ports (archived in `archive/legacy-chain-last-buildable`, not compiled into v0.1.0)
 
-Two further provenance facts from the same re-check. `IdleBackoffController.cs`
-takes its four magnitudes from upstream's *shipped* defaults
-(`src/config/official_configs.py:645-709`): Pry changed the base (15 s → 10 s),
-the cap (300 s → 180 s) and the start count (2 → 3), while
-`BypassPendingCount = 6` equals upstream — so that file mixes tuned and
-inherited values and all four remain uncalibrated. And the detection vocabulary
-in `ReplyNecessityOptions` (question / request / opinion term lists and the
-short-reaction set) is upstream's group-chat corpus, copied as part of the
-`ported` type; the upstream character name and the competitor-assistant list
-were deliberately not carried over (`CharacterNames` comes from the input
-snapshot, `OtherAssistantNames` defaults to empty). The vocabulary is lawful
-here but is still borrowed, unaudited wording and is registered as
-calibration-scope debt.
-
-The per-value table, the deviation register and the open author decision are in
-`docs/phase2-runtime-contract.md` §5 and §6.
+- `src/Pry.Core/Runtime/MessageIntervalStats.cs` — `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/runtime.py` (ported, retired in HDS-010)
+- `src/Pry.Core/Runtime/ReplyNecessity.cs` — `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/reply_necessity.py` (ported, retired in HDS-010)
+- `src/Pry.Core/Runtime/TurnGates.cs` — `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/turn_gates.py` (ported, retired in HDS-010)
+- `src/Pry.Core/Runtime/IdleBackoffController.cs` — `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/idle_backoff.py` (ported, retired in HDS-010)
+- `src/Pry.Core/Runtime/TurnScheduler.cs` — `Mai-with-u/MaiBot@fb4a8bd917d6fe373df9e3c22289d229e7f1b344:src/maisaka/turn_scheduler.py` (mechanism, retired in HDS-010)

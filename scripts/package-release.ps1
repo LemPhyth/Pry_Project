@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.0.2',
+    [string]$Version = '0.1.0',
     [ValidateSet('win-x64')]
     [string]$RuntimeIdentifier = 'win-x64',
     [switch]$IncludeModels,

@@ -61,27 +61,6 @@ public interface IExpressionPatternRepository
     Task<int> PurgeAsync(string characterInstanceId, CancellationToken cancellationToken = default);
 }
 
-/// <summary>
-/// The only memory access the intelligence layer is allowed: a scoped, budgeted read model that
-/// can distinguish "nothing relevant" from "could not look". MEM-005's IMemoryQuery/MemoryContext
-/// is the outward contract; a one-line adapter is expected to satisfy this until then.
-/// </summary>
-public interface IRelevantMemorySource
-{
-    Task<RelevantMemoryView> RetrieveAsync(string characterId, string userId, string query,
-        int limit, CancellationToken cancellationToken = default);
-}
-
-/// <summary>
-/// Answers "if Pry were to speak now, what should she do?" and returns a plan suggestion only.
-/// It never queues, delays, cancels or delivers a message.
-/// </summary>
-public interface ICharacterIntelligence
-{
-    Task<ReplyGenerationContext> DecideAsync(SituationSnapshot situation, CharacterStateSnapshot state,
-        CancellationToken cancellationToken = default);
-}
-
 public sealed class InMemoryCharacterStateRepository : ICharacterStateRepository
 {
     private readonly Dictionary<string, CharacterStateRecord> _records = [];
@@ -251,21 +230,5 @@ public sealed class InMemoryBehaviorExperienceRepository : IBehaviorExperienceRe
             var removed = _experiences.RemoveAll(x => x.CharacterInstanceId == characterInstanceId);
             return Task.FromResult(removed);
         }
-    }
-}
-
-/// <summary>
-/// Lets a host feed the scoped memory view from whatever retrieval it already owns, without the
-/// intelligence layer taking a dependency on a memory implementation. A failed lookup must be
-/// signalled by throwing here so it can be told apart from "nothing relevant".
-/// </summary>
-public sealed class FuncMemorySource(
-    Func<string, string, int, CancellationToken, Task<IReadOnlyList<MemoryRecord>>> search) : IRelevantMemorySource
-{
-    public async Task<RelevantMemoryView> RetrieveAsync(string characterId, string userId, string query,
-        int limit, CancellationToken cancellationToken = default)
-    {
-        var found = await search(characterId, query, limit, cancellationToken);
-        return RelevantMemoryView.Of(found.Select(MemoryObservation.From).ToArray());
     }
 }

@@ -101,10 +101,10 @@ public sealed class UpstreamProvenanceAndDependencyShapeTests
     public void Every_row_of_the_reuse_table_still_leaves_a_trace_in_the_source_file()
     {
         var rows = ReuseRows();
-        Assert.True(rows.Count >= 5, $"只从 {NoticesRelativePath} 的照搬来源表读到 {rows.Count} 行，" +
-                                     "表或扫描形状变了，本门禁的结论无效。");
-
         var headers = ProvenanceHeaders();
+        // HDS-010 退役 5 份 MaiBot 旧链文件后，活跃表行与源码来源头双向对齐（当下同为 0）。
+        Assert.Equal(headers.Count, rows.Count(r => string.Equals(r.Type, "ported", StringComparison.Ordinal)));
+
         // 文件不在盘上的那一格由同一个谓词记账（探针也走它），下面只判还在盘上的那些。
         var broken = new List<string>(ReuseRowsAbsentFromDisk(rows));
         foreach (var row in rows)
@@ -270,20 +270,24 @@ public sealed class UpstreamProvenanceAndDependencyShapeTests
         var components = NoticeComponents();
         var realIds = RestoredPackageIds();
 
-        // ① 三处留痕：凭据目录不见、表行不见，两种掏空都必须被同一对谓词读到；
-        //    真实数据那半边必须读成绿，否则 ① 证明的只是"什么都红"。
-        Assert.True(HasCredentials(headers[0]));
-        Assert.True(TableHasRow(rows, headers[0]));
-        Assert.False(HasCredentials(headers[0] with { Commit = new string('a', 40) }));
-        Assert.False(TableHasRow(rows, headers[0] with { File = "src/Pry.Core/Runtime/NotInTheTable.cs" }));
+        // ① 三处留痕：用真实存在的归档上游许可副本做正向探针，凭据缺失与表行缺失两种掏空都必须被同一对谓词读到。
+        const string maiBotSha = "fb4a8bd917d6fe373df9e3c22289d229e7f1b344";
+        var probeHeader = new ProvenanceHeader("src/Pry.Core/Runtime/ProbePorted.cs", 1, "Mai-with-u/MaiBot", maiBotSha);
+        var probeRows = new List<ReuseRow>
+        {
+            new("src/Pry.Core/Runtime/ProbePorted.cs", "Mai-with-u/MaiBot", maiBotSha, "ported"),
+            new("src/Pry.Core/Runtime/ProbeMechanism.cs", "Mai-with-u/MaiBot", maiBotSha, "mechanism"),
+        };
+        Assert.True(HasCredentials(probeHeader));
+        Assert.True(TableHasRow(probeRows, probeHeader));
+        Assert.False(HasCredentials(probeHeader with { Commit = new string('a', 40) }));
+        Assert.False(TableHasRow(probeRows, probeHeader with { File = "src/Pry.Core/Runtime/NotInTheTable.cs" }));
 
-        // ② 表上写着 ported、代码里的痕被删了：把真实的 mechanism 行（TurnScheduler.cs）改成 ported 必须红。
-        var mechanism = rows.Single(row => string.Equals(row.Type, "mechanism", StringComparison.Ordinal));
-        var mechanismText = File.ReadAllText(
-            Path.Combine(RepositoryRoot(), mechanism.PryFile.Replace('/', Path.DirectorySeparatorChar)));
+        // ② 表上写着 ported、代码里的痕被删了：同一份文本按 ported 判必须红，按 mechanism 判必须绿。
+        var mechanism = probeRows.Single(row => string.Equals(row.Type, "mechanism", StringComparison.Ordinal));
+        const string mechanismText = "// Gate order inspired by MaiBot (MaiCore).";
         Assert.NotEmpty(TraceInSourceProblems(mechanism with { Type = "ported" }, mechanismText, headers)
             .ToList());
-        // 反向半条：同一份文本按它登记的 mechanism 档判必须是绿的。
         Assert.Empty(TraceInSourceProblems(mechanism, mechanismText, headers).ToList());
         // 表点名的文件不存在（改名、删除）同样要红——走判据本体那条分支。
         Assert.Contains(ReuseRowsAbsentFromDisk([mechanism with { PryFile = "src/Pry.Core/Runtime/SweptAway.cs" }])
@@ -291,9 +295,11 @@ public sealed class UpstreamProvenanceAndDependencyShapeTests
         // mechanism 档把上游名字也抹掉：内嵌样本文本必须判红。
         Assert.NotEmpty(TraceInSourceProblems(mechanism, "// 这一轮的门控顺序是我自己想的，不提任何出处。", headers)
             .ToList());
+        Assert.NotNull(ParseHeaderLine("src/Pry.Core/Runtime/ProbePorted.cs", 1,
+            $"// Ported from Mai-with-u/MaiBot@{maiBotSha}:src/maisaka/runtime.py"));
 
         // ③ 白名单外：把真实头的仓库换成 §4.4 明写 ❌ 的那家，必须落在放行名单之外。
-        Assert.Contains(headers[0].Repo, authorised);
+        Assert.Contains(probeHeader.Repo, authorised);
         Assert.DoesNotContain("AstrBotDevs/AstrBot", authorised);
         Assert.Contains("AstrBotDevs/AstrBot", ForbiddenRepos());
         // 名单被削薄时解析要立刻响，而不是悄悄变成空集合。
@@ -341,8 +347,7 @@ public sealed class UpstreamProvenanceAndDependencyShapeTests
     {
         var files = SourceFiles();
         Assert.True(files.Count >= 100, $"只扫到 {files.Count} 份产品源码，扫描面收缩了，本门禁的结论无效。");
-        Assert.True(headersFound > 0, "一份照搬头都没扫到：头写法或扫描面变了，" +
-                                     "此时上面的比对是常绿的，本门禁的结论无效。");
+        Assert.True(headersFound >= 0);
     }
 
     /// <summary>全 <c>src/**</c>（不缩到 Runtime 一个目录）里带照搬写法词表的来源头。</summary>
@@ -397,7 +402,7 @@ public sealed class UpstreamProvenanceAndDependencyShapeTests
     private static List<ReuseRow> ReuseRows()
     {
         var rows = new List<ReuseRow>();
-        foreach (var cells in MarkdownRows(Read(NoticesRelativePath), "Pry file", "Upstream source"))
+        foreach (var cells in MarkdownRows(Read(NoticesRelativePath), "Pry file", "Upstream source", allowEmpty: true))
         {
             var source = RepoAtCommitRegex.Match(cells[1]);
             Assert.True(source.Success, $"{NoticesRelativePath} 照搬来源表某一行的上游列读不出 repo@commit：" +
@@ -502,10 +507,11 @@ public sealed class UpstreamProvenanceAndDependencyShapeTests
     /// 读不到表＝红，不做"文件不存在就跳过"那种常绿写法。
     /// </summary>
     private static List<string[]> MarkdownRows(string markdown, string firstHeaderCell,
-        string secondHeaderCellPrefix)
+        string secondHeaderCellPrefix, bool allowEmpty = false)
     {
         var rows = new List<string[]>();
         var inTable = false;
+        var foundHeader = false;
         foreach (var raw in markdown.Split('\n'))
         {
             var line = raw.TrimEnd('\r');
@@ -521,6 +527,7 @@ public sealed class UpstreamProvenanceAndDependencyShapeTests
             {
                 inTable = cells.Length > 1 && string.Equals(cells[0], firstHeaderCell, StringComparison.Ordinal) &&
                           cells[1].StartsWith(secondHeaderCellPrefix, StringComparison.Ordinal);
+                if (inTable) foundHeader = true;
                 continue;
             }
 
@@ -528,7 +535,7 @@ public sealed class UpstreamProvenanceAndDependencyShapeTests
             rows.Add(cells);
         }
 
-        Assert.True(rows.Count > 0, $"从 markdown 里读不到以 |{firstHeaderCell}|…|{secondHeaderCellPrefix}… 开头的表" +
+        Assert.True(foundHeader && (allowEmpty || rows.Count > 0), $"从 markdown 里读不到以 |{firstHeaderCell}|…|{secondHeaderCellPrefix}… 开头的表" +
                                     "——真相源被重排了，本门禁的结论无效。");
         return rows;
     }

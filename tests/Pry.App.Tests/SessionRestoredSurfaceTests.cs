@@ -59,11 +59,10 @@ public sealed class SessionRestoredSurfaceTests
     [Fact]
     public void The_other_event_holder_does_not_take_the_re_arm_into_its_own_hands()
     {
-        // 旧外壳那条链路（MainWindow + RemoteConversationTurnManager）不在当前启动路径上：
-        // 它一旦也接这条通知，界面就有两处重新订阅，改一漏一的形状就回来了。
-        Assert.Contains(TurnManagerFile, ScannedFiles());
-        Assert.DoesNotContain(Notice, Source(TurnManagerFile), StringComparison.Ordinal);
-        Assert.DoesNotContain(Notice, Source(LegacyFile), StringComparison.Ordinal);
+        // 旧外壳那条链路（MainWindow + RemoteConversationTurnManager）已随 HDS-010 退役，不再存在于 src/Pry.App。
+        var files = ScannedFiles();
+        Assert.DoesNotContain(TurnManagerFile, files);
+        Assert.DoesNotContain(LegacyFile, files);
     }
 
     [Fact]
@@ -92,8 +91,9 @@ public sealed class SessionRestoredSurfaceTests
     {
         var files = ScannedFiles();
         Assert.True(files.Count >= 20, $"扫描面只剩 {files.Count} 个文件，界面层不止这么点。");
-        foreach (var expected in new[] { MessengerFile, LegacyFile, TurnManagerFile })
-            Assert.Contains(expected, files);
+        Assert.Contains(MessengerFile, files);
+        Assert.DoesNotContain(LegacyFile, files);
+        Assert.DoesNotContain(TurnManagerFile, files);
     }
 
     /// <summary>界面层里每一处把通知接走的语句：一条语句连同它换行的后半一起交回来。</summary>
