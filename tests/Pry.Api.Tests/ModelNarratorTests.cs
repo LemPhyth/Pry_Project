@@ -243,6 +243,46 @@ public sealed class ModelNarratorTests
         Assert.Equal(2, NarrativeHost.ResolveProposalVersion(explicitOptions, local17b, due: null));
     }
 
+    [Fact]
+    public async Task Chronological_history_moves_budgeted_recent_messages_into_multi_turn_chat_messages()
+    {
+        var request = new NarrativeRequest
+        {
+            InstanceId = CharacterInstanceId.Create("instance-mt"), ConversationId = "room-mt",
+            BatchId = "batch-mt", Inputs = [new InputRef(3, "3", "room-mt")],
+            Trigger = NarrativeTriggerKind.UserInput, RequiresInput = true, StoryVersion = 1, DeletionEpoch = 1,
+            OwnershipEpoch = 1, IssuedByWriter = "host", ProcessedThroughAtIssue = new ProcessedThroughSeq(2),
+            IssuedAtUtc = DateTimeOffset.UtcNow,
+        };
+        var history = new[]
+        {
+            new ChatMessage(1, "room-mt", ChatRole.User, "我每天早上喝美式咖啡", DateTimeOffset.UtcNow.AddMinutes(-2)),
+            new ChatMessage(2, "room-mt", ChatRole.Assistant, "记下来啦，每天早上美式！", DateTimeOffset.UtcNow.AddMinutes(-1)),
+        };
+        var assembly = new NarrativeContextCompiler().Compile(request, new NarrativeContextPayloads
+        {
+            Identity = "测试角色", OutputRules = ModelNarrator.OutputRules,
+            CurrentEvent = new NarrativeContextUnit("input:3", "room-mt", "[seq=3] 我早上喝什么？"),
+            RecentMessages = history.Reverse().Select(m => new NarrativeContextUnit("message:" + m.Id, "room-mt", m.Role + ": " + m.Content)).ToArray(),
+            Budget = new ContextBudget(ContextTokens: 4096, OutputTokens: 512),
+        });
+        Assert.True(assembly.Accepted);
+        var budget = new NarratorCallBudget(); budget.Consume();
+        var call = new NarratorCall { Request = request, Assembly = assembly, Budget = budget };
+        var model = new RecordingModel("""{"mode":"immediate","prose":"「美式咖啡呀！」","perceivedSeqs":[3]}""");
+
+        var outcome = await new ModelNarrator(model, 1, history).ProposeAsync(call, TestContext.Current.CancellationToken);
+        Assert.Equal(NarratorOutcomeKind.DraftProduced, outcome.Kind);
+        Assert.DoesNotContain("我每天早上喝美式咖啡", model.Prompt, StringComparison.Ordinal);
+        Assert.Equal(3, model.Messages!.Count);
+        Assert.Equal(ChatRole.User, model.Messages[0].Role);
+        Assert.Equal("我每天早上喝美式咖啡", model.Messages[0].Content);
+        Assert.Equal(ChatRole.Assistant, model.Messages[1].Role);
+        Assert.Equal("记下来啦，每天早上美式！", model.Messages[1].Content);
+        Assert.Equal(ChatRole.User, model.Messages[2].Role);
+        Assert.Contains("[seq=3]", model.Messages[2].Content, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("她说：「收到。」她又说：「收到。」", NarrativeContractReason.ActionBindingAmbiguous)]
     public async Task Existing_binder_rejects_truly_ambiguous_duplicate_speech_without_rewriting_a_reply(

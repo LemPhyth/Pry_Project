@@ -115,13 +115,9 @@ public sealed partial class PryMessengerWindow
 
     private void UpdateHistoryLayout()
     {
-        var narrow = Bounds.Width < 1100;
-        MainLayout.ColumnDefinitions[0].Width = new GridLength(!_sidebarCollapsed && !narrow ? _sidebarWidth : 0);
-        Grid.SetColumnSpan(ConversationSurface, narrow ? 2 : 1);
-        ConversationSurface.Width = narrow ? _sidebarWidth : double.NaN;
-        ConversationSurface.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
-        ConversationSurface.ZIndex = narrow ? 10 : 1;
-        KeyboardNavigation.SetTabNavigation(ConversationSurface, narrow ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Continue);
+        ConversationSurface.IsVisible = !_sidebarCollapsed;
+        HistoryBackdrop.IsVisible = !_sidebarCollapsed;
+        KeyboardNavigation.SetTabNavigation(ConversationSurface, !_sidebarCollapsed ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Continue);
     }
     private void CancelInteractionGesture()
     { _gesture?.Cancel(); _gesture?.Dispose(); _gesture = null; _interactionFlyout?.Hide(); }

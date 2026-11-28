@@ -13,6 +13,16 @@
     <SolidColorBrush x:Key="PryButtonHoverBrush" Color="#344556"/>
     <SolidColorBrush x:Key="PryButtonPressedBrush" Color="#40566B"/>
     <SolidColorBrush x:Key="PrySelectionBrush" Color="#563069"/>
+    <SolidColorBrush x:Key="PryAssistantBubbleBrush" Color="#262034"/>
+    <SolidColorBrush x:Key="PryAssistantBorderBrush" Color="#3D3352"/>
+    <SolidColorBrush x:Key="PryUserBubbleBrush" Color="#472E5B"/>
+    <SolidColorBrush x:Key="PryUserBorderBrush" Color="#6F4A8E"/>
+    <SolidColorBrush x:Key="PryFloatingSurfaceBrush" Color="#E61E192B"/>
+    <SolidColorBrush x:Key="PryFloatingBorderBrush" Color="#423757"/>
+    <SolidColorBrush x:Key="PryComposerSurfaceBrush" Color="#F0241F32"/>
+    <SolidColorBrush x:Key="PryAmbientGlowBrush" Color="#40B148C6"/>
+    <SolidColorBrush x:Key="PryBadgeSurfaceBrush" Color="#3D2B50"/>
+    <SolidColorBrush x:Key="PryBadgeTextBrush" Color="#E4C8F6"/>
   </Application.Resources>
   <Application.Styles>
     <FluentTheme />

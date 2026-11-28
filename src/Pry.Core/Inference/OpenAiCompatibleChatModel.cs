@@ -69,7 +69,11 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
                 payload["chat_template_kwargs"] = new { enable_thinking = thinking };
                 if (profile.TopK is { } topK) payload["top_k"] = topK;
                 if (profile.MinP is { } minP) payload["min_p"] = minP;
-                if (profile.RepetitionPenalty is { } repetitionPenalty) payload["repetition_penalty"] = repetitionPenalty;
+                if (profile.RepetitionPenalty is { } repetitionPenalty)
+                {
+                    payload["repetition_penalty"] = repetitionPenalty;
+                    payload["repeat_penalty"] = repetitionPenalty;
+                }
             }
             if (!deepSeek && profile.PresencePenalty is { } presencePenalty) payload["presence_penalty"] = presencePenalty;
             if (includeExtensions)

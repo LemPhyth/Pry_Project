@@ -74,6 +74,7 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         var queryText = due?.Topic ?? BuildTurnQueryText(turn, components.Stickers);
         var ownFactRecall = due is null && MemoryQueryService.IsExplicitOwnFactRecall(queryText);
         var proposalVersion = ResolveProposalVersion(options, model.Profile, due);
+        var compactLocal = due is null && proposalVersion == 1 && IsCompactLocalModel(model.Profile);
         var continuity = proposalVersion == 2 ? await ReadContinuityAsync(character, instance.Value, token) : null;
         var cognitions = continuity is null || ownFactRecall ? Array.Empty<Pry.Contracts.NarrativeCognitionResponse>()
             : (await database.ListNarrativeCognitionsAsync(instance.Value, null, null, 40, token)).Items;
@@ -118,9 +119,11 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         var memory = await ReadMemoryAsync(character.Id, turn.ConversationId, queryText, budget.MemoryTokens, token);
         var contextHistory = prior.Where(x => !ids.Contains(x.Id) && (!ownFactRecall || x.Role != ChatRole.Assistant)).ToArray();
         var latestPrevious = prior.Where(x => !ids.Contains(x.Id)).LastOrDefault();
-        var timeWindow = $"宿主当前时间 {turn.At:O}。距离上一条已保存消息约 "
-            + $"{Math.Max(0,(turn.At-(latestPrevious?.CreatedAt ?? turn.At)).TotalMinutes):F1} 分钟；"
-            + "只合并这段空档，不逐片补跑，不假设用户期间做了什么。\n";
+        var timeWindow = compactLocal
+            ? $"当前时间 {turn.At.ToLocalTime():HH:mm}。\n"
+            : $"宿主当前时间 {turn.At:O}。距离上一条已保存消息约 "
+                + $"{Math.Max(0,(turn.At-(latestPrevious?.CreatedAt ?? turn.At)).TotalMinutes):F1} 分钟；"
+                + "只合并这段空档，不逐片补跑，不假设用户期间做了什么。\n";
         string? visionObservation = null;
         if (due is null && usesVisionBridge)
         {
@@ -159,8 +162,10 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
             ImagePaths = due is null && nativeVision ? imagePaths : [],
             CurrentEvent = new NarrativeContextUnit(due is null ? "input:" + refs[0].MessageId : "intent:" + due.Id,
                 turn.ConversationId, timeWindow + currentEventBody),
-            State = continuity is null ? (scene is null || ownFactRecall ? JsonSerializer.Serialize(character.InitialState)
-                : "上一轮角色叙事。实际说过的话以聊天历史为准，取消的动作没有发生。\n" + scene)
+            State = continuity is null
+                ? (compactLocal ? ""
+                    : (scene is null || ownFactRecall ? JsonSerializer.Serialize(character.InitialState)
+                        : "上一轮角色叙事。实际说过的话以聊天历史为准，取消的动作没有发生。\n" + scene))
                 : "",
             ContinuityUnits = contextContinuity is null ? [] : BuildContinuityUnits(contextContinuity, cognitions, turn.ConversationId),
             RecentMessages = contextHistory.Reverse().Select(x => new NarrativeContextUnit(
@@ -168,7 +173,10 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         };
         using var invocation = callTracker?.Begin(new ApiCallIdentity(character.Id, turn.ConversationId,
             due is null ? "foreground_chat" : proposalVersion == 2 ? due.SourceKind == "scene" ? "background_scene" : "background_intent" : "background_followup", turn.Identity.TurnId, turn.Identity.GenerationId));
-        var runner = new NarrativeRoundRunner(new ModelNarrator(model, proposalVersion), Writer);
+        var historyMessages = compactLocal
+            ? contextHistory.Select(x => x with { Content = FormatHistoryMessage(x, components.Stickers) }).ToArray()
+            : null;
+        var runner = new NarrativeRoundRunner(new ModelNarrator(model, proposalVersion, historyMessages), Writer);
         var round = await runner.RunAsync(request, payloads, TimeSpan.FromSeconds(120), turn.At, token);
         token.ThrowIfCancellationRequested();
         if (!round.Accepted || round.Draft is null)

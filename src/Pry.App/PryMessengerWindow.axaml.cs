@@ -38,7 +38,6 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     private bool _sending => _composer.ReplyBusy;
     private bool _allowClose;
     private bool _sidebarCollapsed = true;
-    private double _sidebarWidth = 260;
     private WaveInEvent? _waveInput;
     private WaveFileWriter? _waveWriter;
     private TaskCompletionSource? _recordingStopped;
@@ -59,6 +58,8 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         // 此后没有任何一条路会再订阅——"重启后端后还能不能说上话"缺的就是这一句。令牌怎么换的界面不参与判断。
         _api.SessionRestored = () => Dispatcher.UIThread.Post(ReArmEventStream);
         InitializeComponent();
+        AddHandler(KeyDownEvent, Window_KeyDown, RoutingStrategies.Tunnel);
+        ComposerTextBox.AddHandler(KeyDownEvent, Composer_KeyDown, RoutingStrategies.Tunnel);
         InitializeCompanionExperience();
         Opened += async (_, _) => await InitializeAsync();
         Closing += (_, args) =>
@@ -112,14 +113,17 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             await RefreshRoomsAsync(_preferences.ActiveConversationId);
             if (_conversationId is null) await CreateConversationAsync();
             var runtime = await _api.GetRuntimeAsync();
-            HeaderConnectionText.Text = runtime.State == "ready" ? "本地服务已连接" : "模型服务未就绪 · 请前往设置检查";
+            HeaderConnectionText.Text = runtime.State == "ready" ? "" : "· 模型服务未就绪（请到设置检查）";
+            ConnectionDot.Fill = PryVisualTheme.Get(runtime.State == "ready" ? "Accent" : "Warning");
+            UpdateShortcutHint();
             LoadingOverlay.IsVisible = false;
             StartCompanionExperience();
         }
         catch (Exception ex)
         {
             LoadingOverlay.IsVisible = false;
-            HeaderConnectionText.Text = "连接失败";
+            HeaderConnectionText.Text = "· 连接失败";
+            ConnectionDot.Fill = PryVisualTheme.Get("Error");
             ConversationStatusText.Text = NoticeContentFactory.StatusText(ex);
             ShowEmptyError("Pry 暂时无法打开对话", ex);
         }
@@ -143,6 +147,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             AppBackgroundImage.Effect = _preferences.Theme.BackgroundBlurRadius > 0
                 ? new BlurEffect { Radius = _preferences.Theme.BackgroundBlurRadius } : null;
             AppBackgroundImage.IsVisible = true;
+            AmbientGlowOrb.IsVisible = false;
         }
         catch { ConversationStatusText.Text = "背景暂不可用，可在外观设置重新选择"; }
     }
@@ -152,33 +157,59 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         PryVisualTheme.Apply(new ThemePreferences
         {
             ThemeMode = _preferences?.Theme.ThemeMode ?? "system",
-            AccentColor = _preferences?.Theme.AccentColor ?? "#70418F"
+            AccentColor = _preferences?.Theme.AccentColor ?? "#7C4DA8"
         });
         Background = PryVisualTheme.Get("Canvas");
         Foreground = PryVisualTheme.Get("Text");
-        TitleBarSurface.Background = NavigationSurface.Background = ConversationSurface.Background = PryVisualTheme.Get("Panel");
+        AmbientCanvasBackdrop.Background = PryVisualTheme.Get("Canvas");
+        AmbientGlowOrb.Fill = PryVisualTheme.Get("AmbientGlow");
+        AmbientGlowOrb.IsVisible = !AppBackgroundImage.IsVisible;
+        TitleBarSurface.Background = Brushes.Transparent;
+        NavigationSurface.Background = PryVisualTheme.Get("FloatingSurface");
+        NavigationSurface.BorderBrush = PryVisualTheme.Get("FloatingBorder");
+        ConversationSurface.Background = PryVisualTheme.Get("FloatingSurface");
+        ConversationSurface.BorderBrush = PryVisualTheme.Get("FloatingBorder");
         ChatSurface.Background = Brushes.Transparent;
         ChatHeaderSurface.Background = Brushes.Transparent;
-        ComposerSurface.Background = PryVisualTheme.Get("Card");
+        ComposerSurface.Background = PryVisualTheme.Get("ComposerSurface");
+        ComposerSurface.BorderBrush = PryVisualTheme.Get("FloatingBorder");
         ChatBackdropVeil.Opacity = _preferences?.Theme.BackgroundDimOpacity ?? 0;
+        UpdateShortcutHint();
+    }
+
+    private void UpdateShortcutHint()
+    {
+        var shortcuts = _preferences?.Shortcuts ?? new ShortcutSettings();
+        ShortcutHintText.Text = $"{shortcuts.Send} 发送 · {shortcuts.NewLine} 换行";
     }
 
     private async Task ApplyCharacterAsync()
     {
         var characterId = _character?.Id;
-        CharacterNameText.Text = _character?.Name ?? "Pry";
-        CharacterAvatarFallback.Text = (_character?.Name ?? "P").FirstOrDefault().ToString();
+        var name = _character?.Name ?? "Pry";
+        var initial = name.FirstOrDefault().ToString();
+        CharacterNameText.Text = name;
+        CharacterAvatarFallback.Text = initial;
+        HeroAvatarFallback.Text = initial;
+        HeroCharacterTitle.Text = $"{name}，此刻在这里陪你。";
         CharacterAvatarImage.Source = null;
         CharacterAvatarImage.IsVisible = false;
         CharacterAvatarFallback.IsVisible = true;
+        HeroAvatarImage.Source = null;
+        HeroAvatarImage.IsVisible = false;
+        HeroAvatarFallback.IsVisible = true;
         if (_character?.AvatarUrl is not { Length: > 0 } avatarUrl) return;
         try
         {
             var content = await _api.DownloadAsync(avatarUrl);
             if (characterId != _character?.Id) return;
-            CharacterAvatarImage.Source = new Bitmap(new MemoryStream(content.Bytes));
+            var bitmap = new Bitmap(new MemoryStream(content.Bytes));
+            CharacterAvatarImage.Source = bitmap;
             CharacterAvatarImage.IsVisible = true;
             CharacterAvatarFallback.IsVisible = false;
+            HeroAvatarImage.Source = bitmap;
+            HeroAvatarImage.IsVisible = true;
+            HeroAvatarFallback.IsVisible = false;
         }
         catch { }
     }
@@ -365,12 +396,15 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             content.Children.Add(image);
             _ = LoadMessageImageAsync(image, mediaUrl);
         }
-        var hasWallpaper = AppBackgroundImage.IsVisible;
         var bubble = new Border
         {
-            MaxWidth = isUser ? 520 : 640, Padding = isUser && !hasWallpaper ? new Thickness(16, 12) : new Thickness(0, 4), CornerRadius = new CornerRadius(12),
-            Background = isUser && !hasWallpaper ? PryVisualTheme.Get("UserBubble") : Brushes.Transparent,
-            BorderBrush = isUser ? Brushes.Transparent : Pry.App.Services.PryVisualTheme.Get("Border"), BorderThickness = new Thickness(0),
+            MaxWidth = isUser ? 540 : 620,
+            Padding = new Thickness(16, 12),
+            CornerRadius = isUser ? new CornerRadius(18, 18, 6, 18) : new CornerRadius(18, 18, 18, 6),
+            Background = isUser ? PryVisualTheme.Get("UserBubble") : PryVisualTheme.Get("AssistantBubble"),
+            BorderBrush = isUser ? PryVisualTheme.Get("UserBorder") : PryVisualTheme.Get("AssistantBorder"),
+            BorderThickness = new Thickness(1),
+            BoxShadow = new BoxShadows(new BoxShadow { OffsetY = 2, Blur = 10, Color = Color.Parse("#14000000") }),
             Child = content
         };
         var stack = new StackPanel
@@ -378,29 +412,27 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             Spacing = 4, HorizontalAlignment = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             Children =
             {
-                new TextBlock { Text = $"{(isUser ? "你" : _character?.Name ?? "Pry")}  ·  {message.CreatedAt.LocalDateTime:HH:mm}", Foreground = Pry.App.Services.PryVisualTheme.Get("Muted"), FontSize = 12, HorizontalAlignment = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left },
+                new TextBlock { Text = $"{(isUser ? "你" : _character?.Name ?? "Pry")}  ·  {message.CreatedAt.LocalDateTime:HH:mm}", Foreground = PryVisualTheme.Get("Muted"), FontSize = 11, Margin = new Thickness(4, 0), HorizontalAlignment = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left },
                 bubble
             }
         };
         stack.ContextMenu = CreateMessageMenu(message, isUser);
-        Control reading = hasWallpaper
-            ? new Border { Background = isUser ? PryVisualTheme.Get("UserBubble") : PryVisualTheme.Get("Card"),
-                Padding = new Thickness(16, 10), CornerRadius = new CornerRadius(12), Child = stack,
-                HorizontalAlignment = isUser ? HorizontalAlignment.Right : HorizontalAlignment.Left }
-            : stack;
-        if (isUser) return reading;
+        if (isUser) return stack;
         var avatar = new Border
         {
-            Width = 32, Height = 32, CornerRadius = new CornerRadius(16),
-            Background = PryVisualTheme.Get("Selection"), ClipToBounds = true,
-            VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, hasWallpaper ? 8 : 2, 0, 0),
+            Width = 36, Height = 36, CornerRadius = new CornerRadius(18),
+            Background = PryVisualTheme.Get("Selection"),
+            BorderBrush = PryVisualTheme.Get("FloatingBorder"),
+            BorderThickness = new Thickness(1),
+            ClipToBounds = true,
+            VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 18, 0, 0),
             Child = CharacterAvatarImage.Source is { } source
                 ? new Image { Source = source, Stretch = Stretch.UniformToFill }
-                : new TextBlock { Text = (_character?.Name ?? "P").FirstOrDefault().ToString(), FontSize = 14,
+                : new TextBlock { Text = (_character?.Name ?? "P").FirstOrDefault().ToString(), FontSize = 14, FontWeight = FontWeight.SemiBold,
                     HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 12 };
-        Grid.SetColumn(reading, 1); row.Children.Add(avatar); row.Children.Add(reading);
+        Grid.SetColumn(stack, 1); row.Children.Add(avatar); row.Children.Add(stack);
         return row;
     }
 
@@ -718,7 +750,11 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     private async void ConversationList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_changingRoom || ConversationList.SelectedItem is not ListBoxItem { Tag: ConversationRoom room } || room.Id == _conversationId) return;
-        try { await OpenRoomAsync(room); }
+        try
+        {
+            await OpenRoomAsync(room);
+            if (!_sidebarCollapsed) SetSidebarOpen(false);
+        }
         catch (Exception ex) { await ShowNoticeAsync("无法打开对话", ex); }
     }
 
@@ -778,33 +814,72 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     private async void Composer_KeyDown(object? sender, KeyEventArgs e)
     {
         var shortcuts = _preferences?.Shortcuts ?? new ShortcutSettings();
-        if (ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.NewLine)) return;
+        if (ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.NewLine))
+        {
+            e.Handled = true;
+            InsertComposerNewLine();
+            return;
+        }
         var immediate = ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.SendImmediately);
         if (!ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.Send) && !immediate) return;
         e.Handled = true;
         await SendAsync(immediate: immediate);
     }
 
+    private void InsertComposerNewLine()
+    {
+        var text = ComposerTextBox.Text ?? "";
+        var start = Math.Clamp(Math.Min(ComposerTextBox.SelectionStart, ComposerTextBox.SelectionEnd), 0, text.Length);
+        var end = Math.Clamp(Math.Max(ComposerTextBox.SelectionStart, ComposerTextBox.SelectionEnd), start, text.Length);
+        var newline = Environment.NewLine;
+        var updated = string.Concat(text.AsSpan(0, start), newline, text.AsSpan(end));
+        ComposerTextBox.Text = updated;
+        ComposerTextBox.SelectionStart = ComposerTextBox.SelectionEnd = ComposerTextBox.CaretIndex = start + newline.Length;
+    }
+
+    private static bool IsShortcutRecorderSource(object? source)
+    {
+        for (var visual = source as Visual; visual is not null; visual = visual.Parent as Visual)
+            if (visual is Control { Tag: "ShortcutRecorder" }) return true;
+        return false;
+    }
+
+    private static bool IsTextInputSource(object? source)
+    {
+        for (var visual = source as Visual; visual is not null; visual = visual.Parent as Visual)
+            if (visual is TextBox) return true;
+        return false;
+    }
+
     private async void Window_KeyDown(object? sender, KeyEventArgs e)
     {
+        if (IsShortcutRecorderSource(e.Source)) return;
         if (e.Key == Key.Escape && _interactionFlyout?.IsOpen == true)
         {
             e.Handled = true; _interactionFlyout.Hide(); return;
         }
         var shortcuts = _preferences?.Shortcuts ?? new ShortcutSettings();
-        if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)
         {
-            e.Handled = true; CloseWorkspacePage(); ConversationSearchBox.Focus(); ConversationSearchBox.SelectAll(); return;
+            e.Handled = true;
+            CloseWorkspacePage();
+            SetSidebarOpen(true);
+            ConversationSearchBox.Focus();
+            ConversationSearchBox.SelectAll();
+            return;
         }
-        if (e.Key == Key.OemComma && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if (e.Key == Key.OemComma && e.KeyModifiers == KeyModifiers.Control)
         {
             e.Handled = true; OpenSettings_Click(SettingsNavButton, new RoutedEventArgs()); return;
         }
-        if (e.Key == Key.B && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if (e.Key == Key.B && e.KeyModifiers == KeyModifiers.Control)
         {
-            e.Handled = true; ToggleSidebar_Click(sender, new RoutedEventArgs()); return;
+            e.Handled = true;
+            if (WorkspacePage.IsVisible) CloseWorkspacePage();
+            ToggleSidebar_Click(sender, new RoutedEventArgs());
+            return;
         }
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key is Key.D1 or Key.D2 or Key.D3)
+        if (e.KeyModifiers == KeyModifiers.Control && e.Key is Key.D1 or Key.D2 or Key.D3)
         {
             e.Handled = true;
             if (e.Key == Key.D1) ShowChats_Click(ChatsNavButton, new RoutedEventArgs());
@@ -812,19 +887,22 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             else ShowMemories_Click(MemoriesNavButton, new RoutedEventArgs());
             return;
         }
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Alt) && e.Key is Key.Up or Key.Down)
+        if (e.KeyModifiers == KeyModifiers.Alt && e.Key is Key.Up or Key.Down)
         {
             e.Handled = true; await SelectAdjacentRoomAsync(e.Key == Key.Up ? -1 : 1); return;
         }
-        if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Up or Key.Down && e.Source is not TextBox && !WorkspacePage.IsVisible)
+        if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Up or Key.Down && !IsTextInputSource(e.Source) && !WorkspacePage.IsVisible)
         {
             e.Handled = true; await SelectAdjacentRoomAsync(e.Key == Key.Up ? -1 : 1); return;
         }
         if (ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.NewConversation))
         {
-            e.Handled = true; NewConversation_Click(NewConversationButton, new RoutedEventArgs()); return;
+            e.Handled = true;
+            if (WorkspacePage.IsVisible) CloseWorkspacePage();
+            NewConversation_Click(NewConversationButton, new RoutedEventArgs());
+            return;
         }
-        if (ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.OpenStickers))
+        if (ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.OpenStickers) && !WorkspacePage.IsVisible)
         {
             e.Handled = true; Sticker_Click(StickerButton, new RoutedEventArgs()); return;
         }
@@ -836,9 +914,9 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         {
             e.Handled = true; CloseWorkspacePage(); return;
         }
-        if (e.Key == Key.Escape && Bounds.Width < 1100 && !_sidebarCollapsed)
+        if (e.Key == Key.Escape && !_sidebarCollapsed)
         {
-            e.Handled = true; ToggleSidebar_Click(sender, e); return;
+            e.Handled = true; SetSidebarOpen(false); return;
         }
         if (ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.CancelReply) && _sending && _conversationId is not null)
         {
@@ -847,7 +925,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             catch (Exception ex) { await ShowNoticeAsync("无法停止回复", ex); }
             return;
         }
-        if (e.Source is TextBox || e.Key != Key.Z || !e.KeyModifiers.HasFlag(KeyModifiers.Control) || _conversationId is null || _sending) return;
+        if (IsTextInputSource(e.Source) || e.Key != Key.Z || e.KeyModifiers != KeyModifiers.Control || _conversationId is null || _sending) return;
         e.Handled = true;
         try
         {
@@ -1140,11 +1218,24 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
 
     private void OpenSettings_Click(object? sender, RoutedEventArgs e)
     {
+        SetSidebarOpen(false);
         SetActiveNav(SettingsNavButton);
-        var page = new PryMessengerSettingsWindow(_api);
+        var page = new PryMessengerSettingsWindow(_api, _character?.Id, _conversationId);
         page.CloseRequested += async () =>
         {
-            if (page.Saved) { _preferences = await _api.GetPreferencesAsync(); await ApplyBackgroundAsync(); ApplyChromeMaterial(); }
+            if (page.Saved)
+            {
+                _preferences = await _api.GetPreferencesAsync();
+                await ApplyBackgroundAsync();
+                ApplyChromeMaterial();
+                try
+                {
+                    var runtime = await _api.GetRuntimeAsync();
+                    HeaderConnectionText.Text = runtime.State == "ready" ? "" : "· 模型服务未就绪（请到设置检查）";
+                    ConnectionDot.Fill = PryVisualTheme.Get(runtime.State == "ready" ? "Accent" : "Warning");
+                }
+                catch { }
+            }
             if (page.Saved && page.LayoutChanged) await ShowRestartPromptAsync(); else CloseWorkspacePage();
         };
         ShowWorkspacePage("设置", page);
@@ -1160,9 +1251,10 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         if (result == "restart" && RestartRequested is not null) await RestartRequested.Invoke();
     }
 
-    private void ShowChats_Click(object? sender, RoutedEventArgs e) { SetActiveNav(ChatsNavButton); CloseWorkspacePage(false); ChatsNavButton.Focus(); }
+    private void ShowChats_Click(object? sender, RoutedEventArgs e) { SetActiveNav(ChatsNavButton); CloseWorkspacePage(false); ComposerTextBox.Focus(); }
     private void ShowWorkspacePage(string title, Control content)
     {
+        SetSidebarOpen(false);
         WorkspacePageTitle.Text = title; WorkspacePageContent.Content = content; WorkspacePage.IsVisible = true; WorkspacePage.Focusable = true; WorkspacePage.Focus();
     }
     private void CloseWorkspacePage_Click(object? sender, RoutedEventArgs e) => CloseWorkspacePage();
@@ -1172,15 +1264,16 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         foreach (var button in new[] { ChatsNavButton, CharactersNavButton, MemoriesNavButton, SettingsNavButton })
             button.Classes.Set("active", ReferenceEquals(button, active));
     }
-    private void ToggleSidebar_Click(object? sender, RoutedEventArgs e)
+    private void ToggleSidebar_Click(object? sender, RoutedEventArgs e) => SetSidebarOpen(_sidebarCollapsed);
+    private void HistoryBackdrop_PointerPressed(object? sender, PointerPressedEventArgs e) => SetSidebarOpen(false);
+    private void SetSidebarOpen(bool open)
     {
-        var column = MainLayout.ColumnDefinitions[0];
-        if (_sidebarCollapsed) { column.MinWidth = 0; column.Width = new GridLength(_sidebarWidth); ConversationSurface.IsVisible = true; }
-        else { _sidebarWidth = Math.Max(column.ActualWidth, 240); column.MinWidth = 0; column.Width = new GridLength(0); ConversationSurface.IsVisible = false; }
-        _sidebarCollapsed = !_sidebarCollapsed;
-        HistoryButton.Classes.Set("active", !_sidebarCollapsed);
+        if (!_sidebarCollapsed == open) return;
+        _sidebarCollapsed = !open;
+        HistoryButton.Classes.Set("active", open);
         UpdateHistoryLayout();
-        if (!_sidebarCollapsed) ConversationSearchBox.Focus(); else HistoryButton.Focus();
+        if (open) ConversationSearchBox.Focus();
+        else if (!WorkspacePage.IsVisible) ComposerTextBox.Focus();
     }
     private void TitleBar_PointerPressed(object? sender, PointerPressedEventArgs e)
     {

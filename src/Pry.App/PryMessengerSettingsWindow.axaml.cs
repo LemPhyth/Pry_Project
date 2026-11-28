@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
@@ -13,10 +14,13 @@ namespace Pry.App;
 public sealed partial class PryMessengerSettingsWindow : UserControl
 {
     private readonly PryBackendClient _api;
+    private readonly string? _contextCharacterId;
+    private readonly string? _contextConversationId;
     private ClientPreferencesResponse? _preferences;
     private IReadOnlyList<ModelProfileResponse> _models = [];
     private IReadOnlyList<SpeechModelResponse> _speechModels = [];
     private IReadOnlyList<ComputeDeviceResponse> _devices = [];
+    private ModelLibraryPanel? _modelLibrary;
     private string? _userAvatarMediaId;
     private string? _backgroundMediaId;
     private bool _clearUserAvatar;
@@ -28,10 +32,13 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
 
     public PryMessengerSettingsWindow() : this(PryBackendClient.Unattached()) { }
 
-    public PryMessengerSettingsWindow(PryBackendClient api)
+    public PryMessengerSettingsWindow(PryBackendClient api, string? characterId = null, string? conversationId = null)
     {
         _api = api;
+        _contextCharacterId = characterId;
+        _contextConversationId = conversationId;
         InitializeComponent();
+        WireShortcutRecorders();
         ContextSizeBox.Spinned += (_, args) =>
         {
             args.Handled = true;
@@ -44,6 +51,45 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
     public bool Saved { get; private set; }
     public bool LayoutChanged { get; private set; }
     public event Action? CloseRequested;
+
+    private void WireShortcutRecorders()
+    {
+        foreach (var box in new[]
+        {
+            SendShortcutBox, NewLineShortcutBox, SendImmediatelyShortcutBox,
+            CancelReplyShortcutBox, NewConversationShortcutBox, OpenStickersShortcutBox, OpenCharacterShortcutBox
+        })
+        {
+            box.AddHandler(KeyDownEvent, (_, args) =>
+            {
+                if (args.Key == Key.Tab) return;
+                args.Handled = true;
+                if (ShortcutGestureMatcher.TryFormat(args.Key, args.KeyModifiers, out var gesture))
+                {
+                    box.Text = gesture;
+                    StatusText.Text = $"已录制快捷键：{gesture}（点击「保存设置」后生效）";
+                }
+            }, RoutingStrategies.Tunnel);
+        }
+    }
+
+    private void ResetShortcuts_Click(object? sender, RoutedEventArgs e)
+    {
+        var defaults = new ShortcutSettings();
+        SendShortcutBox.Text = defaults.Send;
+        SendImmediatelyShortcutBox.Text = defaults.SendImmediately;
+        NewLineShortcutBox.Text = defaults.NewLine;
+        CancelReplyShortcutBox.Text = defaults.CancelReply;
+        NewConversationShortcutBox.Text = defaults.NewConversation;
+        OpenStickersShortcutBox.Text = defaults.OpenStickers;
+        OpenCharacterShortcutBox.Text = defaults.OpenCharacterEditor;
+        StatusText.Text = "已填入默认快捷键，点击「保存设置」后生效";
+    }
+
+    private void QuickAddApi_Click(object? sender, RoutedEventArgs e)
+    {
+        _modelLibrary?.OpenNewExternalApiForm();
+    }
 
     private async Task LoadAsync()
     {
@@ -58,8 +104,10 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
             _preferences = await preferencesTask;
             _models = await modelsTask;
             foreach (var model in _models) _tuningDrafts[model.Id] = new ModelTuningPreferences
-            { ActiveModelId = model.Id, Temperature = model.Temperature, ContextSize = model.ContextSize, MaxOutputTokens = model.MaxOutputTokens,
-                GpuLayers = model.GpuLayers, ComputeDevice = model.ComputeDevice, EnableThinking = model.EnableThinking };
+            {
+                ActiveModelId = model.Id, Temperature = model.Temperature, ContextSize = model.ContextSize, MaxOutputTokens = model.MaxOutputTokens,
+                GpuLayers = model.GpuLayers, ComputeDevice = model.ComputeDevice, EnableThinking = model.EnableThinking
+            };
             foreach (var (id, tuning) in _tuningDrafts) _initialTunings[id] = tuning;
             _speechModels = await speechTask;
             var runtime = await runtimeTask;
@@ -67,10 +115,12 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
 
             DisplayNameBox.Text = _preferences.UserProfile.DisplayName;
             SignatureBox.Text = _preferences.UserProfile.Signature;
-            ThemeModeBox.ItemsSource = new[] {
+            ThemeModeBox.ItemsSource = new[]
+            {
                 new ComboBoxItem { Tag = "system", Content = "跟随系统" },
                 new ComboBoxItem { Tag = "dark", Content = "深色" },
-                new ComboBoxItem { Tag = "light", Content = "浅色" } };
+                new ComboBoxItem { Tag = "light", Content = "浅色" }
+            };
             ThemeModeBox.SelectedItem = ThemeModeBox.Items.Cast<ComboBoxItem>().FirstOrDefault(item => (string?)item.Tag == _preferences.Theme.ThemeMode);
             AccentColorBox.Text = _preferences.Theme.AccentColor;
             GlassEffectsBox.IsChecked = _preferences.Theme.UseGlassEffects;
@@ -100,30 +150,69 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
             }.Append(new DeviceChoice("remote", "网络服务（不使用本地 GPU）")).Concat(_devices.Select(item => new DeviceChoice(item.Id,
                 $"{item.Name}（{item.PerformanceTierId} · 推荐 {item.RecommendedContextSize / 1024}K）",
                 item.RecommendedContextSize))).ToArray();
-            TextModelBox.ItemsSource = _models.Where(item => item.Capabilities.Text).Select(item => new ModelChoice(item.Id, item.DisplayName)).ToArray();
-            VisionModelBox.ItemsSource = new[] { new ModelChoice("", "不单独指定") }.Concat(_models.Where(item => item.Capabilities.Vision).Select(item => new ModelChoice(item.Id, item.DisplayName))).ToArray();
-            SpeechModelBox.ItemsSource = new[] { new ModelChoice("", "不启用语音识别") }.Concat(_speechModels.Where(item => item.Available).Select(item => new ModelChoice(item.Id, item.DisplayName))).ToArray();
+
+            SpeechModelBox.ItemsSource = new[] { new ModelChoice("", "不启用语音识别") }
+                .Concat(_speechModels.Where(item => item.Available).Select(item => new ModelChoice(item.Id, item.DisplayName))).ToArray();
             var textModelId = _preferences.ActiveModelId ?? _models.FirstOrDefault(model => model.SelectedForText)?.Id;
             var visionModelId = _preferences.ActiveVisionModelId ?? _models.FirstOrDefault(model => model.SelectedForVision)?.Id;
+
+            _refreshingChoices = true;
+            PopulateModelChoices();
             Select(TextModelBox, textModelId);
             Select(VisionModelBox, visionModelId);
             Select(SpeechModelBox, _preferences.ActiveSpeechModelId);
-            var library = new ModelLibraryPanel(_api, _models);
+            _refreshingChoices = false;
+            if (textModelId is not null && _models.FirstOrDefault(m => m.Id == textModelId) is { } activeModel)
+                LoadTuning(activeModel);
+
+            var library = _modelLibrary = new ModelLibraryPanel(_api, _models, textModelId);
             library.ModelsChanged += models =>
             {
                 CaptureTuningDraft();
-                var textId = Choice(TextModelBox)?.Id;
-                var visionId = Choice(VisionModelBox)?.Id;
-                _models = models; _refreshingChoices = true;
-                PopulateModelChoices(); Select(TextModelBox, textId); Select(VisionModelBox, visionId);
+                var currentTextId = Choice(TextModelBox)?.Id;
+                var currentVisionId = Choice(VisionModelBox)?.Id;
+                _models = models;
+                foreach (var m in _models)
+                    _tuningDrafts.TryAdd(m.Id, new ModelTuningPreferences
+                    {
+                        ActiveModelId = m.Id, Temperature = m.Temperature, ContextSize = m.ContextSize, MaxOutputTokens = m.MaxOutputTokens,
+                        GpuLayers = m.GpuLayers, ComputeDevice = m.ComputeDevice, EnableThinking = m.EnableThinking
+                    });
+                _refreshingChoices = true;
+                PopulateModelChoices();
+                Select(TextModelBox, currentTextId);
+                Select(VisionModelBox, currentVisionId);
                 _refreshingChoices = false;
             };
+            library.ModelActivated += async activated =>
+            {
+                _refreshingChoices = true;
+                Select(TextModelBox, activated.Id);
+                _refreshingChoices = false;
+                LoadTuning(activated);
+                try
+                {
+                    var visionId = Choice(VisionModelBox)?.Id;
+                    var speechId = Choice(SpeechModelBox)?.Id;
+                    _models = await _api.UpdateModelSelectionAsync(new UpdateModelSelectionRequest(
+                        activated.Id, string.IsNullOrEmpty(visionId) ? null : visionId,
+                        string.IsNullOrEmpty(speechId) ? null : speechId, null));
+                    Saved = true;
+                    StatusText.Text = $"已切换当前文字模型为：{activated.DisplayName}";
+                }
+                catch (Exception ex) { StatusText.Text = $"模型已选中，请点击「保存设置」确认：{ex.Message}"; }
+            };
             ModelLibraryHost.Content = library;
+
+            var charId = _contextCharacterId ?? _preferences.SelectedCharacterId ?? "author-character";
+            var convId = _contextConversationId ?? _preferences.ActiveConversationId ?? "";
+            ProactiveSettingsHost.Content = new ProactiveSettingsPanel(_api, charId, convId, narrator: true);
             BackupRestoreHost.Content = new BackupRestoreSettingsPanel(_api);
-            _refreshingChoices = true;
-            PopulateModelChoices(); Select(TextModelBox, textModelId); Select(VisionModelBox, visionModelId);
-            _refreshingChoices = false;
-            RuntimeText.Text = runtime.State == "ready" ? "本地服务运行正常" : runtime.Error ?? runtime.State;
+
+            var activeLabel = _models.FirstOrDefault(m => m.Id == textModelId)?.DisplayName ?? textModelId ?? "未选择";
+            RuntimeText.Text = runtime.State == "ready"
+                ? $"本地服务运行正常 · 当前文字模型：{activeLabel}"
+                : $"{runtime.Error ?? runtime.State} · 当前文字模型：{activeLabel}";
             DeviceText.Text = _devices.Count == 0 ? "未发现可用计算设备" : "计算设备：" + string.Join("、", _devices.Select(item => item.Name));
             await LoadPreviewAsync(UserAvatarPreview, _preferences.UserAvatarUrl);
             await LoadPreviewAsync(BackgroundPreview, _preferences.BackgroundUrl);
@@ -144,6 +233,7 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
         CaptureTuningDraft();
         if (Choice(TextModelBox) is not ModelChoice choice || _models.FirstOrDefault(item => item.Id == choice.Id) is not { } model) return;
         LoadTuning(model);
+        _modelLibrary?.SetActiveTextModelId(model.Id);
     }
 
     private void TuningModel_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -157,35 +247,51 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
     {
         _editingModelId = model.Id;
         if (_tuningDrafts.TryGetValue(model.Id, out var draft))
-            model = model with { Temperature = draft.Temperature ?? model.Temperature, MaxOutputTokens = draft.MaxOutputTokens ?? model.MaxOutputTokens,
+            model = model with
+            {
+                Temperature = draft.Temperature ?? model.Temperature, MaxOutputTokens = draft.MaxOutputTokens ?? model.MaxOutputTokens,
                 ContextSize = draft.ContextSize ?? model.ContextSize, GpuLayers = draft.GpuLayers ?? model.GpuLayers,
-                ComputeDevice = draft.ComputeDevice ?? model.ComputeDevice, EnableThinking = draft.EnableThinking ?? model.EnableThinking };
-        TemperatureBox.Value = (decimal)model.Temperature; MaxOutputBox.Value = model.MaxOutputTokens; ContextSizeBox.Value = model.ContextSize; GpuLayersBox.Value = model.GpuLayers; ThinkingBox.IsChecked = model.EnableThinking;
+                ComputeDevice = draft.ComputeDevice ?? model.ComputeDevice, EnableThinking = draft.EnableThinking ?? model.EnableThinking
+            };
+        TemperatureBox.Value = (decimal)model.Temperature;
+        MaxOutputBox.Value = model.MaxOutputTokens;
+        ContextSizeBox.Value = model.ContextSize;
+        GpuLayersBox.Value = model.GpuLayers;
+        ThinkingBox.IsChecked = model.EnableThinking;
         var configuredDevice = string.IsNullOrWhiteSpace(model.ComputeDevice) ? "auto-discrete" : model.ComputeDevice;
         ComputeDeviceBox.SelectedItem = ComputeDeviceBox.ItemsSource?.Cast<DeviceChoice>().FirstOrDefault(item => item.Id == configuredDevice)
                                         ?? ComputeDeviceBox.ItemsSource?.Cast<DeviceChoice>().FirstOrDefault();
     }
 
-    private static ComboBoxItem ModelItem(ModelProfileResponse model) => new()
+    private static ComboBoxItem ModelItem(ModelProfileResponse model)
     {
-        Content = new ModelChoice(model.Id, $"{model.DisplayName} · {model.ModelName}" + (model.Available ? "" : "（文件不可用）")),
-        IsEnabled = model.Available
-    };
+        var sourceTag = model.Source switch { "network" => "[外接 API] ", "built-in" => "[内置本地] ", _ => "[本地] " };
+        return new()
+        {
+            Content = new ModelChoice(model.Id, $"{sourceTag}{model.DisplayName} · {model.ModelName}" + (model.Available ? "" : "（文件不可用）")),
+            IsEnabled = model.Available
+        };
+    }
 
     private void PopulateModelChoices()
     {
-        TuningModelBox.ItemsSource = _models.Where(x => x.Capabilities.Text || x.Capabilities.Vision).Select(ModelItem).ToArray();
+        var ordered = _models.OrderByDescending(x => x.Source == "network").ThenBy(x => x.DisplayName, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        TuningModelBox.ItemsSource = ordered.Where(x => x.Capabilities.Text || x.Capabilities.Vision).Select(ModelItem).ToArray();
         Select(TuningModelBox, _editingModelId);
-        TextModelBox.ItemsSource = _models.Where(x => x.Capabilities.Text).Select(ModelItem).ToArray();
-        VisionModelBox.ItemsSource = new[] { new ComboBoxItem { Content = new ModelChoice("", "不单独指定") } }.Concat(_models.Where(x => x.Capabilities.Vision).Select(ModelItem)).ToArray();
+        TextModelBox.ItemsSource = ordered.Where(x => x.Capabilities.Text).Select(ModelItem).ToArray();
+        VisionModelBox.ItemsSource = new[] { new ComboBoxItem { Content = new ModelChoice("", "不单独指定") } }
+            .Concat(ordered.Where(x => x.Capabilities.Vision).Select(ModelItem)).ToArray();
     }
 
     private void CaptureTuningDraft()
     {
         if (_editingModelId is not { } id) return;
-        _tuningDrafts[id] = new ModelTuningPreferences { ActiveModelId = id, Temperature = (double?)TemperatureBox.Value,
+        _tuningDrafts[id] = new ModelTuningPreferences
+        {
+            ActiveModelId = id, Temperature = (double?)TemperatureBox.Value,
             MaxOutputTokens = (int?)MaxOutputBox.Value, ContextSize = (int?)ContextSizeBox.Value, GpuLayers = (int?)GpuLayersBox.Value,
-            ComputeDevice = (ComputeDeviceBox.SelectedItem as DeviceChoice)?.Id, EnableThinking = ThinkingBox.IsChecked == true };
+            ComputeDevice = (ComputeDeviceBox.SelectedItem as DeviceChoice)?.Id, EnableThinking = ThinkingBox.IsChecked == true
+        };
     }
 
     private void AdvancedSettingsToggle_Changed(object? sender, RoutedEventArgs e)
@@ -261,7 +367,8 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
                 new UpdateModelSelectionRequest(textModel.Id, string.IsNullOrEmpty(visionId) ? null : visionId,
                     string.IsNullOrEmpty(speechId) ? null : speechId, HasTuningChanges() ?
                         _tuningDrafts.Where(pair => _models.Any(model => model.Id == pair.Key)).ToDictionary() : null)));
-            _preferences = saved.Preferences; _models = saved.Models;
+            _preferences = saved.Preferences;
+            _models = saved.Models;
             Saved = true;
             CloseRequested?.Invoke();
         }
@@ -272,7 +379,6 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
     private bool HasTuningChanges() => _tuningDrafts.Any(pair => !_initialTunings.TryGetValue(pair.Key, out var initial) || initial != pair.Value);
     private static string Shortcut(TextBox input, string fallback) => string.IsNullOrWhiteSpace(input.Text) ? fallback : input.Text.Trim();
     private sealed record ModelChoice(string Id, string Name) { public override string ToString() => Name; }
-    private sealed record LayoutChoice(string Id, string Name) { public override string ToString() => Name; }
     internal static ComputeDeviceResponse? PreferredAutomaticDevice(IEnumerable<ComputeDeviceResponse> devices) =>
         devices.FirstOrDefault(device => !device.IsIntegrated) ?? devices.FirstOrDefault();
 

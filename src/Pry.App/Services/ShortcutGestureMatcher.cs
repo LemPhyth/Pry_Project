@@ -17,6 +17,28 @@ public static class ShortcutGestureMatcher
 
     public static bool IsValid(string gesture) => TryParse(gesture, out _, out _);
 
+    public static bool TryFormat(Key key, KeyModifiers modifiers, out string gesture)
+    {
+        gesture = "";
+        if (IsModifierOnlyKey(key)) return false;
+        var parts = new List<string>(5);
+        if (modifiers.HasFlag(KeyModifiers.Control)) parts.Add("Ctrl");
+        if (modifiers.HasFlag(KeyModifiers.Shift)) parts.Add("Shift");
+        if (modifiers.HasFlag(KeyModifiers.Alt)) parts.Add("Alt");
+        if (modifiers.HasFlag(KeyModifiers.Meta)) parts.Add("Win");
+        parts.Add(key is Key.Enter or Key.Return ? "Enter" : key.ToString());
+        var candidate = string.Join('+', parts);
+        if (!TryParse(candidate, out _, out _)) return false;
+        gesture = candidate;
+        return true;
+    }
+
+    private static bool IsModifierOnlyKey(Key key) => key is
+        Key.None or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or
+        Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin or Key.System or
+        Key.DeadCharProcessed or Key.ImeProcessed or Key.ImeConvert or Key.ImeNonConvert or
+        Key.ImeAccept or Key.ImeModeChange;
+
     public static string Normalize(string gesture)
     {
         if (!TryParse(gesture, out var key, out var modifiers))

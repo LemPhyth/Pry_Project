@@ -45,6 +45,18 @@ public sealed class MessengerModelDraftTests
         Assert.Contains("文件不可用", item.Content!.ToString());
     }
 
+    [Fact]
+    public void Network_models_carry_clear_external_api_label_in_model_candidates()
+    {
+        var network = Model("ds") with { Source = "network", DisplayName = "DeepSeek Chat", ModelName = "deepseek-chat" };
+        var item = (ComboBoxItem)typeof(PryMessengerSettingsWindow)
+            .GetMethod("ModelItem", BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null, [network])!;
+        Assert.True(item.IsEnabled);
+        Assert.Contains("外接 API", item.Content!.ToString());
+        Assert.Contains("DeepSeek Chat", item.Content!.ToString());
+    }
+
     private static ModelProfileResponse Model(string id) => new(id, id, "local-llama", id,
         new ModelCapabilities(Text: true), 4096, 512, .6, 0, "auto-discrete", false, false, false, false);
 

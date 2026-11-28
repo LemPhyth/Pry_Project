@@ -36,4 +36,28 @@ public sealed class ShortcutGestureMatcherTests
     [InlineData("Ctrl+NotAKey")]
     public void Rejects_unsupported_gesture_formats(string gesture) =>
         Assert.False(ShortcutGestureMatcher.IsValid(gesture));
+
+    [Theory]
+    [InlineData(Key.Enter, KeyModifiers.None, "Enter")]
+    [InlineData(Key.Return, KeyModifiers.Shift, "Shift+Enter")]
+    [InlineData(Key.Enter, KeyModifiers.Control, "Ctrl+Enter")]
+    [InlineData(Key.C, KeyModifiers.Control | KeyModifiers.Shift, "Ctrl+Shift+C")]
+    [InlineData(Key.Escape, KeyModifiers.None, "Escape")]
+    public void TryFormat_records_valid_key_combinations(Key key, KeyModifiers modifiers, string expected)
+    {
+        Assert.True(ShortcutGestureMatcher.TryFormat(key, modifiers, out var actual));
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData(Key.LeftCtrl, KeyModifiers.Control)]
+    [InlineData(Key.RightShift, KeyModifiers.Shift)]
+    [InlineData(Key.LeftAlt, KeyModifiers.Alt)]
+    [InlineData(Key.ImeProcessed, KeyModifiers.None)]
+    [InlineData(Key.None, KeyModifiers.None)]
+    public void TryFormat_ignores_lone_modifiers_and_ime_keys(Key key, KeyModifiers modifiers)
+    {
+        Assert.False(ShortcutGestureMatcher.TryFormat(key, modifiers, out var actual));
+        Assert.Equal("", actual);
+    }
 }
