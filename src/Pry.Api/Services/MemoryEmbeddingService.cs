@@ -92,13 +92,23 @@ public sealed class MemoryEmbeddingService(MemoryDatabase database, BackendRunti
             await IndexPendingAsync(drain: false, cancellationToken);
             var provider = await GetProviderAsync(cancellationToken);
             var queryVector = await EncodeAsync(provider, query, cancellationToken);
+            var scope = MemoryScope.ForCharacter(characterId);
+            var revision = await database.LongTerm.RevisionAsync(scope, cancellationToken);
+            var current = (await database.LongTerm.ListAsync(scope, cancellationToken))
+                .Where(x => x.ScopeKey == scope.Key && x.Record.CharacterId == characterId &&
+                    x.Status == "active" && x.Confidence >= .5)
+                .ToDictionary(x => x.Record.Id, x => x.Record);
             var vectors = await database.ListMemoryVectorsAsync(characterId, provider.ModelId, cancellationToken);
-            var semantic = vectors.Where(item => item.Vector.Length == queryVector.Length)
-                .Select(item => (item.Memory, Score: Cosine(queryVector, item.Vector)))
+            var semantic = vectors.Where(item => item.Vector.Length == queryVector.Length &&
+                    current.TryGetValue(item.Memory.Id, out var record) &&
+                    record.Summary == item.Memory.Summary && record.Tags == item.Memory.Tags)
+                .Select(item => (Memory: current[item.Memory.Id], Score: Cosine(queryVector, item.Vector)))
                 .OrderByDescending(item => item.Score).Take(Math.Max(count * 3, count)).ToArray();
             var scores = new Dictionary<long, (MemoryRecord Memory, double Score)>();
             for (var index = 0; index < keyword.Count; index++)
-                scores[keyword[index].Id] = (keyword[index], .45 * (1d - index / (double)Math.Max(1, keyword.Count)));
+                if (current.TryGetValue(keyword[index].Id, out var record) &&
+                    record.Summary == keyword[index].Summary && record.Tags == keyword[index].Tags)
+                    scores[record.Id] = (record, .45 * (1d - index / (double)Math.Max(1, keyword.Count)));
             foreach (var item in semantic)
             {
                 var semanticScore = .55 * Math.Clamp((item.Score + 1d) / 2d, 0, 1) + .1 * item.Memory.Importance;
@@ -107,6 +117,10 @@ public sealed class MemoryEmbeddingService(MemoryDatabase database, BackendRunti
             }
             var result = scores.Values.OrderByDescending(item => item.Score).Take(count).Select(item => item.Memory).ToArray();
             await database.TouchMemoriesAsync(result.Select(item => item.Id), cancellationToken);
+            // A provider wait or an intervening edit/forget is not permission to
+            // return the old keyword/vector snapshot. Re-read through the common gate.
+            if (revision != await database.LongTerm.RevisionAsync(scope, cancellationToken))
+                return await database.SearchMemoriesAsync(characterId, query, count, cancellationToken);
             return result;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -115,7 +129,7 @@ public sealed class MemoryEmbeddingService(MemoryDatabase database, BackendRunti
             SetState("degraded", ModelProviderError.CodeOf(ex, "embedding_unavailable"),
                 ModelProviderError.IsRetryable(ex));
             logger.LogWarning(ex, "Embedding retrieval failed; using keyword memory retrieval");
-            return keyword;
+            return await database.SearchMemoriesAsync(characterId, query, count, cancellationToken);
         }
     }
 

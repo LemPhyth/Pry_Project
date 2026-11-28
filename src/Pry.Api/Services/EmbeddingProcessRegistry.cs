@@ -8,7 +8,8 @@ using Pry.Core.Models;
 
 namespace Pry.Api.Services;
 
-public sealed class EmbeddingProcessRegistry(ILogger<EmbeddingProcessRegistry> logger) : IAsyncDisposable
+public sealed class EmbeddingProcessRegistry(ILogger<EmbeddingProcessRegistry> logger,
+    ModelCallTracker? callTracker = null, Pry.Api.Narrative.ReplyEngineOptions? engine = null) : IAsyncDisposable
 {
     private readonly ConcurrentDictionary<string, Lazy<Task<EmbeddingHandle>>> _models = new(StringComparer.Ordinal);
 
@@ -43,9 +44,13 @@ public sealed class EmbeddingProcessRegistry(ILogger<EmbeddingProcessRegistry> l
             try { await server.StartAsync(executablePath, profile, token, embeddingsOnly: true); }
             catch { await server.DisposeAsync(); throw; }
         }
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+        var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(45) };
         logger.LogInformation("Embedding model {ModelId} registered using {Provider}", profile.Id, profile.Provider);
-        return new EmbeddingHandle(new OpenAiCompatibleEmbeddingProvider(client, profile), server, client);
+        var observer = new AsyncLocal<Action<ChatUsageReport>?>();
+        IEmbeddingProvider provider = new OpenAiCompatibleEmbeddingProvider(client, profile, report => observer.Value?.Invoke(report));
+        if (engine?.IsNarrator == true && profile.Provider != "local-llama" && callTracker is not null)
+            provider = callTracker.WrapEmbedding(provider, profile, observer);
+        return new EmbeddingHandle(provider, server, client);
     }
 
     private static string WithFreePort(string baseUrl)

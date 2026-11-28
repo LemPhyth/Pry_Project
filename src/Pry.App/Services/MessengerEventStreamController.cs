@@ -19,6 +19,10 @@ public interface IMessengerStreamSurface
     void SetStatusText(string text);
 
     void ShowTurnState(string? state);
+
+    void ShowTurnOutcome(string text) => SetStatusText(text);
+    void ShowTurnError(PryUserError error, string roomId, long revision, bool fallback = false) => ShowTurnOutcome(error.Body);
+    void ShowStreamError(PryUserError error, string roomId, long revision) => SetStatusText(error.Body);
 }
 
 /// <summary>
@@ -37,6 +41,8 @@ public sealed class MessengerEventStreamController(
     Func<long> currentRevision,
     IMessengerStreamSurface surface)
 {
+    private long _newestKnownTurnId;
+    private long _newestKnownGenerationId;
     /// <summary>接线只有一个入口：四个回调在这里一次绑完，窗口侧不再各自 lambda。</summary>
     public void Attach(ConversationEventStreamRunner runner)
     {
@@ -62,19 +68,78 @@ public sealed class MessengerEventStreamController(
                 await surface.RefreshRoomsAsync();
                 break;
             case "turn.cancelled":
+                if (IsOlderTurn(item.Data)) break;
+                surface.SetSending(false);
+                surface.ShowTurnOutcome("已停止这轮回复");
+                break;
             case "turn.completed":
+                if (IsOlderTurn(item.Data)) break;
                 surface.SetSending(false);
                 break;
             case "turn.failed":
+                if (item.Data is JsonElement { ValueKind: JsonValueKind.Object } failedRoom &&
+                    Text(failedRoom, "conversationId") is { } conversation && conversation != roomId) break;
+                if (IsOlderTurn(item.Data)) break;
                 surface.SetSending(false);
-                surface.SetStatusText("模型回复失败，请重试");
+                var failure = item.Data is JsonElement { ValueKind: JsonValueKind.Object } failed ? failed : default;
+                surface.ShowTurnError(PryErrorPresenter.DescribeTurnFailure(Text(failure, "code"),
+                    Text(failure, "message"), Text(failure, "traceId"), Boolean(failure, "retryable")), roomId, revision);
                 break;
-            case "turn.state" when item.Data is JsonElement payload && payload.TryGetProperty("state", out var phase):
+            case "turn.outcome" when item.Data is JsonElement { ValueKind: JsonValueKind.Object } outcomeData:
+                if (IsOlderTurn(outcomeData)) break;
+                var outcome = Text(outcomeData, "outcome");
+                var reason = Text(outcomeData, "reason");
+                if (outcome == "Failed")
+                {
+                    surface.SetSending(false);
+                    // A producer without turn.failed still leaves a reachable diagnostic.
+                    // The window retains the richer failed event if it arrives before this outcome.
+                    surface.ShowTurnError(PryErrorPresenter.DescribeTurnFailure(reason, null, null), roomId, revision, fallback: true);
+                    break;
+                }
+                if (MessengerTurnStatus.OutcomeText(outcome, reason) is { } text)
+                {
+                    var waiting = outcome is "Deferred" or "Superseded" ||
+                        outcome == "Interrupted" && reason == "user_started_typing";
+                    surface.SetSending(waiting);
+                    surface.ShowTurnOutcome(text);
+                }
+                break;
+            case "turn.state" when item.Data is JsonElement { ValueKind: JsonValueKind.Object } payload &&
+                payload.TryGetProperty("state", out var phase) && phase.ValueKind is JsonValueKind.String or JsonValueKind.Null:
+                // Turn IDs are local to a runtime lifetime; eviction/restart may reuse
+                // them. A new busy phase starts a fresh presentation cycle.
+                if (phase.ValueKind == JsonValueKind.String && !string.Equals(phase.GetString(), "Idle", StringComparison.OrdinalIgnoreCase))
+                { _newestKnownTurnId = 0; _newestKnownGenerationId = 0; }
                 surface.ShowTurnState(phase.GetString());
                 break;
             // 未识别的 type 落到这里什么都不做，也不断连：这就是"只增 minor"的前向兼容判据（PLT-011）。
         }
     }
+
+    private bool IsOlderTurn(object data)
+    {
+        if (data is not JsonElement { ValueKind: JsonValueKind.Object } payload) return false;
+        if (payload.TryGetProperty("currentTurnId", out var current) && current.ValueKind == JsonValueKind.Number && current.TryGetInt64(out var currentId))
+        {
+            if (currentId > _newestKnownTurnId) _newestKnownGenerationId = 0;
+            _newestKnownTurnId = Math.Max(_newestKnownTurnId, currentId);
+        }
+        if (!payload.TryGetProperty("turnId", out var turn) || turn.ValueKind != JsonValueKind.Number || !turn.TryGetInt64(out var id)) return false;
+        if (id < _newestKnownTurnId) return true;
+        if (id > _newestKnownTurnId) _newestKnownGenerationId = 0;
+        _newestKnownTurnId = Math.Max(_newestKnownTurnId, id);
+        if (payload.TryGetProperty("generationId", out var generation) && generation.ValueKind == JsonValueKind.Number && generation.TryGetInt64(out var generationId))
+        {
+            if (generationId < _newestKnownGenerationId) return true;
+            _newestKnownGenerationId = Math.Max(_newestKnownGenerationId, generationId);
+        }
+        return false;
+    }
+    private static string? Text(JsonElement data, string name) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    private static bool? Boolean(JsonElement data, string name) => data.ValueKind == JsonValueKind.Object &&
+        data.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False ? value.GetBoolean() : null;
 
     /// <summary>断线期间落库的消息不会出现在续传游标之后，所以重连成功的第一件事是补取历史。</summary>
     public async Task HandleResumedAsync()
@@ -95,6 +160,6 @@ public sealed class MessengerEventStreamController(
     public void HandleFaulted(Exception error)
     {
         if (!IsCurrentRoom) return;
-        surface.SetStatusText(PryErrorPresenter.Describe(error).Body);
+        surface.ShowStreamError(PryErrorPresenter.Describe(error), roomId, revision);
     }
 }

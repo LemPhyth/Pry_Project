@@ -83,7 +83,8 @@ public sealed class MemoryDeletionSeparationTests : IAsyncLifetime
         Assert.Single(await Rows());
         Assert.Equal(0, await Tombstones());
         Assert.Equal(0, await Watermark());
-        Assert.Equal(revision + 1, await Repo.RevisionAsync(_scope, Token));
+        // Epoch is an invalidation version: the eligibility trigger and source detach may both advance it.
+        Assert.True(await Repo.RevisionAsync(_scope, Token) > revision);
     }
 
     [Fact]
@@ -251,7 +252,10 @@ public sealed class MemoryDeletionSeparationTests : IAsyncLifetime
         Assert.Equal("active", row.Status);
         Assert.Equal(.9, row.Confidence, 5);
         Assert.Equal(3, row.Revision);
-        Assert.Equal(new[] { first, other }, row.Evidence.Select(x => x.MessageId).ToArray());
+        // The later detach changed the CAS version, so state AND evidence must stay at its new value.
+        // Restoring first here used to overwrite evidence even though restoring the state was rejected.
+        Assert.Equal(new[] { other }, row.Evidence.Select(x => x.MessageId).ToArray());
+        Assert.DoesNotContain(row.Evidence, x => x.MessageId == first);
         Assert.DoesNotContain(row.Evidence, x => x.MessageId == later);
     }
 
@@ -328,7 +332,8 @@ public sealed class MemoryDeletionSeparationTests : IAsyncLifetime
         var id = Assert.Single(await Rows()).Record.Id;
         var revision = await Repo.RevisionAsync(_scope, Token);
         var result = await Repo.ConfirmKeepAsync(_scope, id, Token);
-        Assert.Equal(revision + 1, await Repo.RevisionAsync(_scope, Token));
+        // Both the state transition and explicit keep invalidate cached contexts; exact delta is not an API promise.
+        Assert.True(await Repo.RevisionAsync(_scope, Token) > revision);
         Assert.Equal(.7, result.Entry!.Confidence, 5);      // the ceiling is a constant, not a recalibrated value
     }
 

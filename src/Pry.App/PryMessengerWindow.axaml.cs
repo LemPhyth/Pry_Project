@@ -19,6 +19,10 @@ namespace Pry.App;
 public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessengerStreamSurface
 {
     private readonly PryBackendClient _api;
+    private readonly NarrativeFollowupActions _followups;
+    private readonly NarrativeFeedbackActions _feedback;
+    private readonly MessengerTurnStatus _turnStatus = new();
+    private string _replyEngine = "legacy";
     private readonly List<ConversationRoom> _rooms = [];
     private readonly List<CharacterSummaryResponse> _characters = [];
     private readonly List<MediaAssetResponse> _attachments = [];
@@ -30,7 +34,8 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     private string? _conversationId;
     private CancellationTokenSource? _eventCancellation;
     private bool _changingRoom;
-    private bool _sending;
+    private readonly MessengerComposerState _composer = new();
+    private bool _sending => _composer.ReplyBusy;
     private bool _allowClose;
     private bool _sidebarCollapsed = true;
     private double _sidebarWidth = 260;
@@ -48,6 +53,8 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     public PryMessengerWindow(PryBackendClient api)
     {
         _api = api;
+        _followups = new(api);
+        _feedback = new(api);
         // 后端被换掉之后命令面自己会接回来，但事件流的 Runner 早在端口空窗里按退避走到终止就返回了，
         // 此后没有任何一条路会再订阅——"重启后端后还能不能说上话"缺的就是这一句。令牌怎么换的界面不参与判断。
         _api.SessionRestored = () => Dispatcher.UIThread.Post(ReArmEventStream);
@@ -285,6 +292,10 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         var revision = ++_roomRevision;
         _eventCancellation?.Cancel();
         _conversationId = room.Id;
+        _replyEngine = "legacy";
+        _turnStatus.Reset();
+        TurnErrorButton.IsVisible = false;
+        _composer.StopTyping();
         _visibleMessages = [];
         NewMessagesButton.IsVisible = false;
         _ = ReportActivityAsync();
@@ -301,6 +312,15 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         _changingRoom = false;
         ConversationStatusText.Text = "正在读取消息…";
         RestoreDraft(room.Id);
+        var engine = (await _api.GetConversationRuntimeAsync(room.Id)).ReplyEngine;
+        if (revision != _roomRevision) return;
+        _replyEngine = engine;
+        ConversationTitleText.Text = (engine switch
+        {
+            "narrator" => "新叙事实验 · ",
+            "legacy-scene" => "场景提示对照 · ",
+            _ => "旧回复链 · "
+        }) + room.Title;
         await ReloadMessagesAsync(room.Id, revision);
         if (revision != _roomRevision) return;
         StartEventStream(room.Id, revision);
@@ -320,7 +340,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         MessagePanel.Children.Clear();
         foreach (var message in messages) MessagePanel.Children.Add(CreateMessageRow(message));
         MessageEmptyState.IsVisible = messages.Count == 0;
-        ConversationStatusText.Text = _sending ? "Pry 正在回复…" : "本地私密对话";
+        ConversationStatusText.Text = _turnStatus.History(_sending);
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (loadRevision != _messageLoadRevision || revision != _roomRevision) return;
@@ -410,7 +430,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
                 if (isUser)
                 {
                     await _api.DeleteMessageAsync(_conversationId, message.Id);
-                    ComposerTextBox.Text = message.Content;
+                    SetComposerText(message.Content);
                     ComposerTextBox.CaretIndex = message.Content.Length;
                     ComposerTextBox.Focus();
                     ConversationStatusText.Text = "已回到这条消息 · Ctrl+Z 可撤销";
@@ -442,12 +462,64 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             }
             catch (Exception ex) { await ShowNoticeAsync("无法删除消息", ex); }
         };
-        // 认可入口只在"她这轮真的生成过这句话"的气泡上出现：脚本预设与主动消息没有可归属的一次投递，
-        // 把它们做成可点的按钮等于诱使用户去认可一次没有发生过的说话。
+        // Legacy keeps its receipt/source boundary. Narrator reads authoritative
+        // eligibility on demand, including truly delivered proactive messages.
         var scripted = !isUser && message.Source is "interaction_preset" or "proactive";
         var items = new List<MenuItem>();
+        if (isUser && _replyEngine == "narrator")
+        {
+            var later = new MenuItem { Header = "稍后续聊（到期评估，不保证发送）" };
+            foreach (var minutes in new[] { 1, 10 })
+            {
+                var schedule = new MenuItem { Header = $"{minutes} 分钟后评估" };
+                schedule.Click += async (_, _) =>
+                {
+                    if (_conversationId != message.ConversationId || _character?.Id is not { } character) return;
+                    var room = message.ConversationId;
+                    var revision = _roomRevision;
+                    schedule.IsEnabled = false;
+                    try
+                    {
+                        var result = await _followups.ScheduleAsync(_replyEngine, room, character, message.Id, minutes);
+                        if (revision != _roomRevision) return;
+                        if (result.Intent is { } intent)
+                            ConversationStatusText.Text = NarrativeFollowupText.Confirmation(intent);
+                        else await ShowNoticeAsync("还不能登记稍后续聊", NarrativeFollowupText.Blocked(result.Disposition));
+                    }
+                    catch (Exception ex)
+                    {
+                        if (revision != _roomRevision) return;
+                        await ShowNoticeAsync("续聊登记未确认，请先查看本房间计划", ex);
+                    }
+                    finally { schedule.IsEnabled = true; }
+                };
+                later.Items.Add(schedule);
+            }
+            items.Add(later);
+            var plans = new MenuItem { Header = "查看／取消本房间续聊计划" };
+            plans.Click += (_, _) =>
+            {
+                if (_conversationId != message.ConversationId || _replyEngine != "narrator" || _character?.Id is not { } character) return;
+                var panel = new NarrativeFollowupPanel(_api, message.ConversationId);
+                panel.OpenContactSettings += () => ShowWorkspacePage("主动话题", new ProactiveSettingsPanel(_api, character, message.ConversationId, narrator: true));
+                ShowWorkspacePage("稍后续聊计划", panel);
+                _ = ReportActivityAsync();
+            };
+            items.Add(plans);
+        }
         if (!scripted) items.Add(primary);
-        if (!scripted && _preferences?.ExplicitExpressionFeedback == true)
+        if (!isUser && _replyEngine == "narrator")
+        {
+            var feedback = new MenuItem { Header = "表达反馈／查看与撤回" };
+            feedback.Click += (_, _) =>
+            {
+                if (_conversationId != message.ConversationId || _replyEngine != "narrator") return;
+                ShowWorkspacePage("表达反馈", new NarrativeFeedbackPanel(_feedback, message.ConversationId, message.Id,
+                    _preferences?.ExplicitExpressionFeedback == true));
+            };
+            items.Add(feedback);
+        }
+        else if (!isUser && !scripted && _preferences?.ExplicitExpressionFeedback == true)
         {
             items.Add(ExplicitFeedbackItem(message, "就是这样", true));
             items.Add(ExplicitFeedbackItem(message, "别这样说", false));
@@ -521,43 +593,76 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
 
     void IMessengerStreamSurface.ShowTurnState(string? state) => Dispatcher.UIThread.Post(() => UpdateTurnState(state));
 
+    void IMessengerStreamSurface.ShowTurnOutcome(string text) => Dispatcher.UIThread.Post(() =>
+    {
+        _turnStatus.Outcome(text);
+        ConversationStatusText.Text = text;
+    });
+
+    void IMessengerStreamSurface.ShowTurnError(PryUserError error, string roomId, long revision, bool fallback)
+        => Dispatcher.UIThread.Post(() => RecordStreamError(error, roomId, revision, fallback));
+
+    void IMessengerStreamSurface.ShowStreamError(PryUserError error, string roomId, long revision)
+        => Dispatcher.UIThread.Post(() => RecordStreamError(error, roomId, revision));
+
+    private void RecordStreamError(PryUserError error, string roomId, long revision, bool fallback = false)
+    {
+        if (_conversationId != roomId || _roomRevision != revision) return;
+        _turnStatus.Error(error, fallback);
+        ConversationStatusText.Text = _turnStatus.History(_sending);
+        TurnErrorButton.IsVisible = _turnStatus.LastError is not null;
+    }
+
+    private async void TurnError_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_turnStatus.LastError is { } error) await ShowNoticeAsync(error.Headline, error);
+    }
+
     private void UpdateTurnState(string? state)
     {
         var busy = state is not null && !state.Equals("Idle", StringComparison.OrdinalIgnoreCase);
         SetSending(busy);
-        ConversationStatusText.Text = state switch
-        {
-            "ModelThinking" => "Pry 正在思考…",
-            "AgentPending" => "Pry 正在组织回复…",
-            "AgentSending" => "Pry 正在输入…",
-            "UserPending" => "消息已送达",
-            _ => "本地私密对话"
-        };
+        ConversationStatusText.Text = _turnStatus.Phase(state);
+        TurnErrorButton.IsVisible = _turnStatus.LastError is not null;
     }
 
     private void SetSending(bool value)
     {
-        _sending = value;
-        SendButton.IsEnabled = !value;
-        CancelReplyButton.IsVisible = value;
+        _composer.SetReplyBusy(value);
     }
 
-    private async Task SendAsync(string? stickerId = null)
+    private void UpdateComposerAvailability()
     {
-        if (_conversationId is null || _sending) return;
-        var text = ComposerTextBox.Text?.Trim() ?? "";
+        // Role generation and an in-flight HTTP receipt are different ownerships.
+        // New input may interrupt a reply, but the same submission must not be repeated.
+        SendButton.IsEnabled = _composer.CanSubmit;
+        CancelReplyButton.IsVisible = _composer.ReplyBusy || _composer.IsStopping;
+        CancelReplyButton.IsEnabled = !_composer.IsStopping;
+    }
+
+    private async Task SendAsync(string? stickerId = null, bool immediate = false)
+    {
+        if (_conversationId is null || !_composer.CanSubmit) return;
+        var draftText = ComposerTextBox.Text ?? "";
+        var text = draftText.Trim();
         if (text.Length == 0 && stickerId is null && _attachments.Count == 0) return;
         var room = _conversationId;
         var revision = _roomRevision;
-        SetSending(true);
+        var draftRevision = _composer.DraftRevision;
+        var attachments = _attachments.ToArray();
+        var accepted = false;
         try
         {
-            await _api.SubmitTurnAsync(room, new SubmitTurnRequest(text, stickerId,
-                AttachmentIds: _attachments.Select(item => item.Id).ToArray()));
-            _drafts.Remove(room);
-            if (revision == _roomRevision)
+            accepted = await _composer.SubmitAsync(room,
+                () => ReportActivityAsync(waitForPrevious: true),
+                () => _api.SubmitTurnAsync(room, new SubmitTurnRequest(text, stickerId, immediate,
+                    AttachmentIds: attachments.Select(item => item.Id).ToArray())));
+            if (!accepted) return;
+            if (_drafts.TryGetValue(room, out var savedDraft) && savedDraft.Revision == draftRevision)
+                _drafts.Remove(room);
+            if (revision == _roomRevision && _composer.IsCurrentDraft(draftRevision))
             {
-                ComposerTextBox.Text = "";
+                SetComposerText("");
                 _attachments.Clear();
                 UpdateAttachmentButton();
             }
@@ -566,8 +671,8 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         }
         catch (Exception ex)
         {
-            if (revision == _roomRevision) SetSending(false);
-            await ShowNoticeAsync("消息没有发送", ex);
+            if (!accepted && revision == _roomRevision) SetSending(false);
+            await ShowNoticeAsync(accepted ? "消息已送达，界面同步失败" : "未能确认消息送达", ex);
         }
     }
 
@@ -658,10 +763,10 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     {
         var shortcuts = _preferences?.Shortcuts ?? new ShortcutSettings();
         if (ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.NewLine)) return;
-        if (!ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.Send)
-            && !ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.SendImmediately)) return;
+        var immediate = ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.SendImmediately);
+        if (!ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.Send) && !immediate) return;
         e.Handled = true;
-        await SendAsync();
+        await SendAsync(immediate: immediate);
     }
 
     private async void Window_KeyDown(object? sender, KeyEventArgs e)
@@ -722,7 +827,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         if (ShortcutGestureMatcher.Matches(e.Key, e.KeyModifiers, shortcuts.CancelReply) && _sending && _conversationId is not null)
         {
             e.Handled = true;
-            try { await _api.CancelTurnAsync(_conversationId); SetSending(false); }
+            try { await StopReplyAsync(); }
             catch (Exception ex) { await ShowNoticeAsync("无法停止回复", ex); }
             return;
         }
@@ -745,8 +850,16 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     private async void CancelReply_Click(object? sender, RoutedEventArgs e)
     {
         if (_conversationId is null) return;
-        try { await _api.CancelTurnAsync(_conversationId); SetSending(false); }
+        try { await StopReplyAsync(); }
         catch (Exception ex) { await ShowNoticeAsync("无法停止回复", ex); }
+    }
+
+    private async Task StopReplyAsync()
+    {
+        if (_conversationId is not { } room) return;
+        var revision = _roomRevision;
+        if (await _composer.StopAsync(room, () => _api.CancelTurnAsync(room)))
+            if (revision == _roomRevision) SetSending(false);
     }
 
     private async Task DeleteRoomAsync(ConversationRoom room) => await RunConversationMutationAsync("无法删除会话", async () =>
@@ -763,16 +876,17 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         if (_conversationId is null) return;
         var text = ComposerTextBox.Text ?? "";
         if (string.IsNullOrEmpty(text) && _attachments.Count == 0) _drafts.Remove(_conversationId);
-        else _drafts[_conversationId] = new ConversationDraft(text, _attachments.ToArray());
+        else _drafts[_conversationId] = new ConversationDraft(text, _attachments.ToArray(), _composer.DraftRevision);
     }
 
     private void RestoreDraft(string roomId)
     {
-        ComposerTextBox.Text = "";
+        _composer.StopTyping();
+        SetComposerText("");
         _attachments.Clear();
         if (_drafts.TryGetValue(roomId, out var draft))
         {
-            ComposerTextBox.Text = draft.Text;
+            SetComposerText(draft.Text);
             _attachments.AddRange(draft.Attachments);
             ComposerTextBox.CaretIndex = ComposerTextBox.Text?.Length ?? 0;
         }
@@ -788,7 +902,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         if (rooms[index].Tag is ConversationRoom room && room.Id != _conversationId) await OpenRoomAsync(room);
     }
 
-    private sealed record ConversationDraft(string Text, IReadOnlyList<MediaAssetResponse> Attachments);
+    private sealed record ConversationDraft(string Text, IReadOnlyList<MediaAssetResponse> Attachments, long Revision);
 
     private async Task RunConversationMutationAsync(string errorTitle, Func<Task> action)
     {
@@ -889,8 +1003,8 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             else
             {
                 var existing = ComposerTextBox.Text ?? "";
-                ComposerTextBox.Text = string.IsNullOrWhiteSpace(existing) ? text : $"{existing.TrimEnd()} {text}";
-                ComposerTextBox.CaretIndex = ComposerTextBox.Text.Length; ComposerTextBox.Focus();
+                SetComposerText(string.IsNullOrWhiteSpace(existing) ? text : $"{existing.TrimEnd()} {text}");
+                ComposerTextBox.CaretIndex = ComposerTextBox.Text?.Length ?? 0; ComposerTextBox.Focus();
             }
         }
         catch (Exception ex) { await ShowNoticeAsync("语音识别失败", ex); }
@@ -902,12 +1016,13 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         _waveWriter?.Dispose(); _waveWriter = null; _waveInput?.Dispose(); _waveInput = null;
         if (_recordingPath is not null) { try { File.Delete(_recordingPath); } catch { } }
         _recordingPath = null; _recordingStopped = null; _speechBusy = false; VoiceButton.Content = new TextBlock { FontFamily = new FontFamily("Segoe Fluent Icons"), Text = "\uE720", FontSize = 16 }; VoiceButton.Classes.Remove("active"); VoiceButton.IsEnabled = true;
-        if (!_sending) ConversationStatusText.Text = "本地私密对话";
+        if (!_sending) ConversationStatusText.Text = _turnStatus.History(false);
         return Task.CompletedTask;
     }
 
     private void UpdateAttachmentButton()
     {
+        _composer.DraftChanged(userEdit: false);
         AttachButton.Content = new TextBlock { FontFamily = new FontFamily("Segoe Fluent Icons"), Text = "\uE723", FontSize = 16 };
         ToolTip.SetTip(AttachButton, _attachments.Count == 0 ? "添加附件" : $"已添加 {_attachments.Count} 个附件");
         AttachmentDraftPanel.Children.Clear();
@@ -988,7 +1103,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     private void ShowCharacters_Click(object? sender, RoutedEventArgs e)
     {
         SetActiveNav(CharactersNavButton);
-        var page = new PryMessengerCharacterWindow(_api);
+        var page = new PryMessengerCharacterWindow(_api, _replyEngine == "narrator");
         page.CloseRequested += () => CloseWorkspacePage();
         page.CharacterActivated += async character => { _character = character; await ApplyCharacterAsync(); CloseWorkspacePage(); await CreateConversationAsync(); };
         ShowWorkspacePage("角色", page);
@@ -998,7 +1113,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     {
         if (_character is null) return;
         SetActiveNav(MemoriesNavButton);
-        ShowWorkspacePage("长期记忆", new PryMessengerMemoryWindow(_api, _character));
+        ShowWorkspacePage("长期记忆", new PryMessengerMemoryWindow(_api, _character, _replyEngine == "narrator"));
     }
 
     private void OpenSettings_Click(object? sender, RoutedEventArgs e)
@@ -1085,7 +1200,9 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     }
 
     /// <summary>失败位点的唯一入口：标题说"哪件事没做成"，正文与技术详情一律由呈现层给，界面不再转述异常。</summary>
-    private Task ShowNoticeAsync(string title, Exception error)
+    private Task ShowNoticeAsync(string title, Exception error) => ShowNoticeAsync(title, PryErrorPresenter.Describe(error));
+
+    private Task ShowNoticeAsync(string title, PryUserError error)
     {
         var close = new Button { Content = "知道了", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Right };
         close.Click += (_, _) => CloseWorkspacePage();

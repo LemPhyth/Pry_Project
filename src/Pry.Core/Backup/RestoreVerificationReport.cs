@@ -18,4 +18,8 @@ public sealed record RestoreVerificationReport(IReadOnlyList<RestoreCheckItem> I
 }
 
 /// <summary>一次恢复的产出：落点目录与核对报告。</summary>
-public sealed record RestoreResult(string TargetDataDirectory, RestoreVerificationReport Verification);
+public sealed record RestoreResult(string TargetDataDirectory, RestoreVerificationReport Verification)
+{
+    public bool LaterPrivacyApplied { get; init; }
+    public string PrivacyBoundary { get; init; } = "仅包含快照时已知的删除与遗忘；未提供较新隐私账，不能证明备份后遗忘仍有效。";
+}

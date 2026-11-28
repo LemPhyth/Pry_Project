@@ -73,6 +73,10 @@ public static class NarrativeStorageSchema
           FOREIGN KEY(instance_id) REFERENCES character_instance(instance_id)
         );
         CREATE INDEX IF NOT EXISTS ix_narrative_entries_instance ON narrative_entries(instance_id, commit_id);
+        CREATE TABLE IF NOT EXISTS narrative_context_fence(
+          commit_id TEXT PRIMARY KEY REFERENCES narrative_entries(commit_id) ON DELETE CASCADE,
+          scope_key TEXT NOT NULL, memory_epoch INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS narrative_input_receipts(
           receipt_id INTEGER PRIMARY KEY AUTOINCREMENT,
           instance_id TEXT NOT NULL,
@@ -82,6 +86,11 @@ public static class NarrativeStorageSchema
           consumed_input_seqs TEXT NOT NULL,
           received_at_utc TEXT NOT NULL,
           FOREIGN KEY(commit_id) REFERENCES narrative_entries(commit_id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS narrative_input_messages(
+          commit_id TEXT NOT NULL REFERENCES narrative_entries(commit_id) ON DELETE CASCADE,
+          input_seq INTEGER NOT NULL, message_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+          PRIMARY KEY(commit_id,input_seq)
         );
         CREATE TABLE IF NOT EXISTS narrative_intents(
           intent_id TEXT NOT NULL PRIMARY KEY,
@@ -95,6 +104,24 @@ public static class NarrativeStorageSchema
           FOREIGN KEY(instance_id) REFERENCES character_instance(instance_id)
         );
         CREATE INDEX IF NOT EXISTS ix_narrative_intents_source ON narrative_intents(source_commit_id);
+        CREATE TABLE IF NOT EXISTS narrative_intent_execution(
+          intent_id TEXT PRIMARY KEY REFERENCES narrative_intents(intent_id) ON DELETE CASCADE,
+          conversation_id TEXT NOT NULL, source_message_id INTEGER NOT NULL,
+          request_key TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+          next_check_at TEXT NOT NULL, started_at TEXT NULL, result_commit_id TEXT NULL,
+          last_reason TEXT NOT NULL DEFAULT '', delivered_message_id INTEGER NULL,
+          UNIQUE(conversation_id,request_key)
+        );
+        CREATE INDEX IF NOT EXISTS ix_narrative_intent_due ON narrative_intent_execution(state,next_check_at);
+        -- Usage remains factual after source deletion; this ledger contains no conversation text.
+        CREATE TABLE IF NOT EXISTS narrative_intent_usage(
+          intent_id TEXT NOT NULL PRIMARY KEY, character_id TEXT NOT NULL,
+          started_at TEXT NOT NULL, delivered_message_id INTEGER NULL
+        );
+        INSERT OR IGNORE INTO narrative_intent_usage
+          SELECT x.intent_id,c.character_id,x.started_at,x.delivered_message_id
+          FROM narrative_intent_execution x JOIN narrative_intents i ON i.intent_id=x.intent_id
+          JOIN character_instance c ON c.instance_id=i.instance_id WHERE x.started_at IS NOT NULL;
         CREATE TABLE IF NOT EXISTS narrative_outbox(
           commit_id TEXT NOT NULL,
           action_id TEXT NOT NULL,

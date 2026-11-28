@@ -118,7 +118,7 @@ public sealed class TrayResidencyBoundaryTests
 
     [Theory]
     [InlineData(CompanionFile, "private void InitializeCompanionExperience()")]
-    [InlineData(CompanionFile, "private async Task ReportActivityAsync()")]
+    [InlineData(CompanionFile, "private async Task ReportActivityAsync(bool waitForPrevious = false)")]
     [InlineData(MessengerFile, "private void StartEventStream(string roomId, long revision)")]
     [InlineData(MessengerFile, "private void ReArmEventStream()")]
     [InlineData(MessengerFile, "private async Task ObserveEventsAsync(string roomId, long revision, CancellationToken token)")]

@@ -15,7 +15,8 @@ namespace Pry.Api.Runtime;
 /// Runtime 持久化端口的宿主实现。Runtime 侧不出现任何 SQL 或 SQLite 类型；
 /// 所有条件写入都委托给 <see cref="MemoryDatabase"/> 的 runtime 部分。
 /// </summary>
-public sealed class DatabaseRuntimeStore(MemoryDatabase database) : IRuntimeStore
+public sealed class DatabaseRuntimeStore(MemoryDatabase database, MemoryScope? memoryScope = null,
+    Pry.Api.Narrative.NarrativeHost? narrativeHost = null) : IRuntimeStore
 {
     private readonly ConcurrentDictionary<string, Func<DeliveryPermission, RuntimePlannedMessage, CancellationToken, Task<long?>>> _proactive = new();
 
@@ -47,32 +48,55 @@ public sealed class DatabaseRuntimeStore(MemoryDatabase database) : IRuntimeStor
         database.RequestRuntimeDeliveryAsync(conversationId, turn, fenceEpoch, messages.Count, source, commitToken,
             messages, token);
 
+    public Task<DeliveryPermission> PrepareResponseAsync(string conversationId, TurnIdentity turn, long fenceEpoch,
+        ResponsePlan plan, CancellationToken token)
+    {
+        if (plan.Narrative is not null)
+            return (narrativeHost ?? throw new InvalidOperationException("Narrator host is missing."))
+                .PrepareAsync(conversationId, turn, fenceEpoch, plan, memoryScope!, token);
+        if (plan.IsSilent)
+            return Task.FromResult(new DeliveryPermission(true, turn, 0, conversationId, fenceEpoch, plan.Source, plan.CommitToken));
+        return database.RequestRuntimeDeliveryAsync(conversationId, turn, fenceEpoch, plan.Messages.Count,
+            plan.Source, plan.CommitToken, plan.Messages, token, memoryScope, plan.InputMessageIds, plan.MemoryRevision);
+    }
+
     public Task<long?> CommitBubbleAsync(DeliveryPermission permission, int sequence, RuntimePlannedMessage message,
         CancellationToken token) => permission.Source == MessageSources.Proactive
         ? permission.CommitToken is { } id && _proactive.TryGetValue(id, out var commit)
             ? commit(permission, message, token) : Task.FromResult<long?>(null)
-        : database.CommitRuntimeBubbleAsync(permission, sequence, message, token);
+        : narrativeHost is not null && permission.CommitToken?.StartsWith("commit-", StringComparison.Ordinal) == true
+            ? narrativeHost.DeliverAsync(permission, sequence, message, token)
+            : database.CommitRuntimeBubbleAsync(permission, sequence, message, token);
 
-    public Task AbandonPlanAsync(DeliveryPermission permission, int fromSequence, CancellationToken token) =>
-        database.AbandonRuntimePlanAsync(permission, fromSequence, token);
+    public async Task AbandonPlanAsync(DeliveryPermission permission, int fromSequence, CancellationToken token)
+    {
+        await database.AbandonRuntimePlanAsync(permission, fromSequence, token);
+        if (narrativeHost is not null && permission.CommitToken?.StartsWith("commit-", StringComparison.Ordinal) == true)
+            await narrativeHost.AbandonAsync(permission.CommitToken, fromSequence, token);
+    }
 
     public Task<IReadOnlyList<long>> SweepStalePlansAsync(CancellationToken token) =>
         database.SweepStaleRuntimePlansAsync(token);
 }
 
-public sealed class DeferredReplyComposer(Func<TurnRequest, CancellationToken, Task<ResponsePlan>> compose) : IReplyComposer
+public sealed class DeferredReplyComposer(Func<TurnRequest, CancellationToken, Task<ResponsePlan>> compose,
+    Func<string, TurnIdentity, Task>? complete = null) : IReplyComposer
 {
     public Task<ResponsePlan> ComposeAsync(TurnRequest request, CancellationToken token) => compose(request, token);
+    public Task CompleteAsync(string conversationId, TurnIdentity turn) => complete?.Invoke(conversationId, turn) ?? Task.CompletedTask;
 }
 
 /// <summary>
 /// 生成端口：复用现有 ReplyPlanner（Prompt 组装、模型选择、结构化解析都在那一侧）。
 /// Runtime 交出的是 Turn 的事实与建议，拿回的是 ResponsePlan，不关心模型怎么调。
 /// </summary>
-public sealed class ReplyPlannerComposer(ReplyPlanner planner, TurnTakingSettings settings) : IReplyComposer
+public sealed class ReplyPlannerComposer(ReplyPlanner planner, TurnTakingSettings settings,
+    IMemoryRepository? memory = null, MemoryScope? memoryScope = null) : IReplyComposer
 {
     public async Task<ResponsePlan> ComposeAsync(TurnRequest request, CancellationToken token)
     {
+        var revision = memory is not null && memoryScope is not null
+            ? (long?)await memory.RevisionAsync(memoryScope, token) : null;
         var parts = new List<string>();
         foreach (var input in request.Inputs.Select(x => x.Input).Where(x => x is not null))
         {
@@ -87,7 +111,12 @@ public sealed class ReplyPlannerComposer(ReplyPlanner planner, TurnTakingSetting
         var messages = planned.Select(x => new RuntimePlannedMessage(x.Sequence, x.Content, x.StickerId)).ToArray();
         if (messages.Length == 0) return ResponsePlan.Nothing("empty_model_output");
         return new ResponsePlan(request.Advice?.Intent ?? ResponseIntent.ContinueTopic, messages,
-            Source: MessageSources.ModelReply);
+            Source: MessageSources.ModelReply)
+        {
+            MemoryRevision = revision,
+            InputMessageIds = request.Inputs.Where(x => x.ExistingMessageId.HasValue)
+                .Select(x => x.ExistingMessageId!.Value).Distinct().ToArray()
+        };
     }
 
     internal static ChatAttachment ToChatAttachment(RuntimeAttachment attachment) =>
@@ -167,6 +196,11 @@ public sealed class ConversationRuntimeEventSink(ConversationEventLog events, IL
     {
         logger.LogDebug("Turn {TurnId}.g{Generation} 结束：{Outcome}（{Reason}）", turn.TurnId, turn.GenerationId,
             outcome, reason);
+        events.Publish("turn.outcome", new
+        {
+            turnId = turn.TurnId, generationId = turn.GenerationId, outcome = outcome.ToString(), reason,
+            currentTurnId = runtimeAccessor?.Invoke()?.Snapshot().ActiveTurn?.TurnId
+        });
         // 只有实际交付过的轮次补发 turn.completed：取消与失败已分别由 turn.cancelled / turn.failed 表达，
         // 沉默、推迟或被围栏淘汰的轮次没有结束任何界面在等的东西，重复下发终态会把它们误显示成一次回复完成。
         if (outcome is RuntimeTurnOutcome.Completed or RuntimeTurnOutcome.PartiallyDelivered)
@@ -205,7 +239,25 @@ public sealed class ConversationRuntimeEventSink(ConversationEventLog events, IL
 
     public Task FailureAsync(string conversationId, TurnIdentity turn, string errorCode, CancellationToken token)
     {
-        events.Publish("turn.failed", new { code = errorCode, message = "模型暂时无法完成回复" });
+        var message = errorCode switch
+        {
+            "context_overflow" => "本轮输入或必需上下文超出上限，请缩短输入或调整模型上下文设置。",
+            "provider_auth" => "API凭据无法通过认证，请更新本机凭据配置后再发送。",
+            "provider_rate_limited" => "模型服务暂时限流，请稍后手动重试。",
+            "provider_unavailable" => "模型服务暂时不可用，请检查网络或稍后重试。",
+            "provider_timeout" or "narrator_timeout" => "模型响应超时；请先检查本轮历史和状态，再决定是否重试。",
+            "narrator_invalid_output" or "provider_invalid_response" => "模型返回的格式未通过校验，本轮没有作为角色回复发送。",
+            "api_background_disabled" => "尚未允许后台API调用，请在主动话题设置中明确授权。",
+            "api_background_limit" => "本模型今日后台API尝试预算已耗尽。",
+            "api_call_permission_changed" => "后台API许可已经改变，旧结果已失效。",
+            "api_acceptance_limit" => "本轮隔离测试的API调用上限已到达。",
+            "api_call_purpose_unknown" => "调用用途未获支持，已在发送前阻止。",
+            _ => "这轮回复未完成，请查看错误编号及当前模型配置。"
+        };
+        var retryable = errorCode is "provider_rate_limited" or "provider_unavailable" or "provider_timeout" or "narrator_timeout";
+        events.Publish("turn.failed", new { conversationId, turnId = turn.TurnId, generationId = turn.GenerationId,
+            currentTurnId = runtimeAccessor?.Invoke()?.Snapshot().ActiveTurn?.TurnId,
+            code = errorCode, message, retryable, traceId = $"turn-{turn.TurnId}-g{turn.GenerationId}" });
         return Task.CompletedTask;
     }
 }

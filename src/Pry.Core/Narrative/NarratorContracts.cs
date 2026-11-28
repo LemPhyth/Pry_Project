@@ -81,8 +81,8 @@ public sealed record NarratorOutcome(NarratorOutcomeKind Kind, NarrativeDraft? D
 }
 
 /// <summary>
-/// 唯一的模型侧端口。生产者由宿主注入：本波的隔离原型只接确定性假实现，
-/// 真实本地小模型与 API 的对照不在本波（工单 §〇.4 第 3 条），一律登记为未验证。
+/// 唯一的模型侧端口，由宿主注入。确定性实现验证协议边界；真实模型适配器位于 Api/Narrative，
+/// 其质量与耗时须由独立实测记录证明，不能从协议测试推断。
 /// </summary>
 public interface INarrator
 {

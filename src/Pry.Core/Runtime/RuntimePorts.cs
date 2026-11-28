@@ -34,6 +34,13 @@ public interface IRuntimeStore
         IReadOnlyList<RuntimePlannedMessage> messages, string source, string? commitToken,
         CancellationToken cancellationToken);
 
+    // A silent narrative still commits its processed input and scene, without creating a message.
+    Task<DeliveryPermission> PrepareResponseAsync(string conversationId, TurnIdentity turn, long fenceEpoch,
+        ResponsePlan plan, CancellationToken cancellationToken) => plan.IsSilent
+        ? Task.FromResult(new DeliveryPermission(true, turn, 0, conversationId, fenceEpoch, plan.Source, plan.CommitToken))
+        : RequestDeliveryAsync(conversationId, turn, fenceEpoch, plan.Messages, plan.Source,
+            plan.CommitToken, cancellationToken);
+
     /// <summary>条件投递单个气泡。返回 null 表示被权威状态拒绝（迟到结果、重启重放、计划已取消）。</summary>
     Task<long?> CommitBubbleAsync(DeliveryPermission permission, int sequence, RuntimePlannedMessage message,
         CancellationToken cancellationToken);
@@ -52,6 +59,7 @@ public interface IRuntimeStore
 public interface IReplyComposer
 {
     Task<ResponsePlan> ComposeAsync(TurnRequest request, CancellationToken cancellationToken);
+    Task CompleteAsync(string conversationId, TurnIdentity turn) => Task.CompletedTask;
 }
 
 /// <summary>一个 Turn 的输入项：新输入需要落库，恢复的历史消息只引用已有主键。</summary>

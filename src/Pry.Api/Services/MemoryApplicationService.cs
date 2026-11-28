@@ -10,10 +10,17 @@ public sealed class MemoryApplicationService(MemoryDatabase database, MemoryEmbe
     public async Task<IReadOnlyList<MemoryDetailsResponse>> DetailsAsync(string characterId, CancellationToken token)
     {
         var scope = MemoryScope.ForCharacter(ContractValidation.Required(characterId, "characterId", 128));
-        return (await database.LongTerm.ListAsync(scope, token)).Select(x => new MemoryDetailsResponse(
-            x.Record.Id, x.Record.CharacterId, x.Record.Kind, x.Record.Summary, x.Status, x.Record.Importance,
-            x.Confidence, x.Origin, x.Revision, x.TopicKey,
-            x.Evidence.Select(e => new MemoryEvidenceResponse(e.MessageId, e.ConversationId, e.Excerpt)).ToArray())).ToArray();
+        return (await database.LongTerm.ListAsync(scope, token)).Select(ToDetails).ToArray();
+    }
+
+    public async Task<MemoryDetailsPageResponse> PageAsync(string characterId, long after, int limit,
+        string? query, CancellationToken token)
+    {
+        var scope = MemoryScope.ForCharacter(ContractValidation.Required(characterId, "characterId", 128));
+        if (after < 0 || limit is < 1 or > 100) throw new ApiValidationException("cursor", "无效的分页范围。");
+        if (query?.Length > 20000) throw new ApiValidationException("query", "查询过长。");
+        var page = await database.LongTerm.ListPageAsync(scope, after, limit, query, token);
+        return new(page.Items.Select(ToDetails).ToArray(), page.NextCursor);
     }
 
     public Task ClearAsync(ClearMemoriesRequest request, CancellationToken token)
@@ -110,5 +117,6 @@ public sealed class MemoryApplicationService(MemoryDatabase database, MemoryEmbe
     private static MemoryDetailsResponse ToDetails(MemoryEntry x) => new(
         x.Record.Id, x.Record.CharacterId, x.Record.Kind, x.Record.Summary, x.Status, x.Record.Importance,
         x.Confidence, x.Origin, x.Revision, x.TopicKey,
-        x.Evidence.Select(e => new MemoryEvidenceResponse(e.MessageId, e.ConversationId, e.Excerpt)).ToArray());
+        x.Evidence.Select(e => new MemoryEvidenceResponse(e.MessageId, e.ConversationId, e.Excerpt)).ToArray())
+        { Tags = x.Record.Tags };
 }

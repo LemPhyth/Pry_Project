@@ -8,6 +8,9 @@ namespace Pry.Api.Controllers;
 [ApiController, Route("api/v1/memories")]
 public sealed class MemoriesController(MemoryApplicationService service) : ControllerBase
 {
+    [HttpGet("page")] public Task<MemoryDetailsPageResponse> Page([FromQuery] string characterId,
+        [FromQuery] long after = 0, [FromQuery] int limit = 40, [FromQuery] string? query = null,
+        CancellationToken token = default) => service.PageAsync(characterId, after, limit, query, token);
     [HttpGet("details")] public Task<IReadOnlyList<MemoryDetailsResponse>> Details(
         [FromQuery] string characterId, CancellationToken token) => service.DetailsAsync(characterId, token);
     [HttpPost("clear")] public async Task<IActionResult> Clear(ClearMemoriesRequest request, CancellationToken token)

@@ -149,7 +149,7 @@ public sealed record InteractionCommandResponse(string ActionId, string Characte
 /// 用户对某一条她已经投递出去的回复的显式反应。一次点击只表一个态度：请求里没有"她这次说得怎么样"
 /// 之类的评分字段，也没有让服务端去猜的余地——不点就永远不算认可。
 /// </summary>
-public sealed record ExpressionFeedbackRequest(bool Approved);
+public sealed record ExpressionFeedbackRequest(bool Approved, string? IdempotencyKey = null, long? ExpectedRevision = null);
 
 /// <summary>
 /// 这次表态的处理结果。<c>Outcome</c> 是线契约里的固定文本，界面只照它说一句人话，

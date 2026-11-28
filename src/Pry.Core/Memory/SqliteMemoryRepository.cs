@@ -8,10 +8,15 @@ using Pry.Core.Models;
 namespace Pry.Core.Memory;
 
 /// <summary>Memory-owned storage semantics. The platform supplies the database path and calls migration.</summary>
-public sealed class SqliteMemoryRepository(string databasePath) : IMemoryRepository
+public sealed partial class SqliteMemoryRepository(string databasePath, bool pooling = true) : IMemoryRepository, IBoundedMemoryRepository
 {
-    private readonly string _connectionString = new SqliteConnectionStringBuilder
-    { DataSource = databasePath, ForeignKeys = true, DefaultTimeout = 5 }.ToString();
+    private readonly string _connectionString = RepositoryConnectionString(databasePath, pooling);
+    private static string RepositoryConnectionString(string path, bool usePooling)
+    {
+        var builder = new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, DefaultTimeout = 5 };
+        if (!usePooling) builder.Pooling = false;
+        return builder.ToString();
+    }
 
     private async Task<SqliteConnection> Open(CancellationToken token)
     {
@@ -66,7 +71,7 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
             INSERT INTO memory_schema(version) SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM memory_schema);
             CREATE TABLE IF NOT EXISTS memory_scopes(
               scope_key TEXT PRIMARY KEY, character_id TEXT NOT NULL, epoch INTEGER NOT NULL DEFAULT 0,
-              forget_before INTEGER NOT NULL DEFAULT 0);
+              forget_before INTEGER NOT NULL DEFAULT 0, privacy_forget_before INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS memory_scope_conversations(
               conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
               scope_key TEXT NOT NULL REFERENCES memory_scopes(scope_key));
@@ -96,6 +101,18 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
               PRIMARY KEY(plan_id,message_id));
             CREATE INDEX IF NOT EXISTS ix_memory_scope_active ON memories(scope_key,status);
             """, token);
+        // Extraction deduplication also advances on a manual edit. Only explicit forgetting is a
+        // privacy barrier for role-world descendants. Existing pre-v14 barriers are inherited
+        // conservatively once, because the older schema did not distinguish their reason.
+        var scopeColumns = new HashSet<string>();
+        await using (var cmd = Command(c, tx, "PRAGMA table_info(memory_scopes)"))
+        await using (var reader = await cmd.ExecuteReaderAsync(token))
+            while (await reader.ReadAsync(token)) scopeColumns.Add(reader.GetString(1));
+        if (!scopeColumns.Contains("privacy_forget_before"))
+            await Execute(c, tx, """
+                ALTER TABLE memory_scopes ADD COLUMN privacy_forget_before INTEGER NOT NULL DEFAULT 0;
+                UPDATE memory_scopes SET privacy_forget_before=forget_before;
+                """, token);
         var version = await Number(c, tx, "SELECT MAX(version) FROM memory_schema", token);
         if (version is < 1 or > 2) throw new MemoryComponentSchemaRejectedException((int)version);
         var legacy = new List<(long Id, string Character, string Kind, string Content)>();
@@ -114,9 +131,12 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
               (SELECT MIN(id) FROM memories WHERE status='active' GROUP BY scope_key,fingerprint);
             CREATE UNIQUE INDEX IF NOT EXISTS ux_memory_fingerprint ON memories(scope_key,fingerprint)
               WHERE status='active' AND fingerprint<>'';
-            CREATE TRIGGER IF NOT EXISTS memory_deletion_fence BEFORE DELETE ON memories BEGIN
+            DROP TRIGGER IF EXISTS memory_deletion_fence;
+            CREATE TRIGGER memory_deletion_fence BEFORE DELETE ON memories BEGIN
               INSERT OR IGNORE INTO memory_tombstones VALUES(old.id,old.scope_key,old.fingerprint);
-              UPDATE memory_scopes SET epoch=epoch+1,forget_before=MAX(forget_before,COALESCE((SELECT MAX(id) FROM messages),0)) WHERE scope_key=old.scope_key;
+              UPDATE memory_scopes SET epoch=epoch+1,
+                forget_before=MAX(forget_before,COALESCE((SELECT MAX(id) FROM messages),0)),
+                privacy_forget_before=MAX(privacy_forget_before,COALESCE((SELECT MAX(id) FROM messages),0)) WHERE scope_key=old.scope_key;
               UPDATE memory_candidates SET state='abandoned',payload='',reason='memory_deleted'
                 WHERE scope_key=old.scope_key AND state IN ('pending','claimed');
             END;
@@ -126,6 +146,10 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
               UPDATE memory_scopes SET epoch=epoch+1 WHERE scope_key=old.scope_key;
               UPDATE memory_candidates SET state='abandoned',payload='',reason='memory_edited'
                 WHERE scope_key=old.scope_key AND state IN ('pending','claimed');
+            END;
+            CREATE TRIGGER IF NOT EXISTS memory_eligibility_fence AFTER UPDATE OF status,confidence ON memories
+              WHEN old.status<>new.status OR (old.confidence>=0.5)<>(new.confidence>=0.5) BEGIN
+              UPDATE memory_scopes SET epoch=epoch+1 WHERE scope_key=old.scope_key;
             END;
             """, token);
         // Version 2 has no DDL of its own: memories.status was already free text and its scope index already
@@ -248,7 +272,7 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
         }
         await Fence(c, tx, scope, "manual_change", token);
         await tx.CommitAsync(token);
-        return (await ListAsync(scope, token)).Single(x => x.Record.Id == id);
+        return (await GetByIdsAsync(scope, [id.Value], token)).Single();
     }
 
     private static void ValidateContent(string kind, string content, double importance)
@@ -262,7 +286,9 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
     private static async Task Fence(SqliteConnection c, SqliteTransaction tx, MemoryScope scope, string reason, CancellationToken token)
     {
         await Execute(c, tx, """
-            UPDATE memory_scopes SET epoch=epoch+1,forget_before=MAX(forget_before,COALESCE((SELECT MAX(id) FROM messages),0)) WHERE scope_key=$s;
+            UPDATE memory_scopes SET epoch=epoch+1,forget_before=MAX(forget_before,COALESCE((SELECT MAX(id) FROM messages),0)),
+              privacy_forget_before=CASE WHEN $reason='manual_change' THEN privacy_forget_before
+                ELSE MAX(privacy_forget_before,COALESCE((SELECT MAX(id) FROM messages),0)) END WHERE scope_key=$s;
             UPDATE memory_candidates SET state='abandoned',payload='',reason=$reason WHERE scope_key=$s AND state IN ('pending','claimed');
             """, token, ("$s", scope.Key), ("$reason", reason));
     }
@@ -298,7 +324,7 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
         // memory_manual_edit_fence fires on content columns only, so invalidate cached context by advancing epoch here.
         await Execute(c, tx, "UPDATE memory_scopes SET epoch=epoch+1 WHERE scope_key=$s", token, ("$s", scope.Key));
         await tx.CommitAsync(token);
-        return new(ConfirmKeepOutcome.Confirmed, (await ListAsync(scope, token)).Single(x => x.Record.Id == id));
+        return new(ConfirmKeepOutcome.Confirmed, (await GetByIdsAsync(scope, [id], token)).Single());
     }
 
     public async Task DeleteAsync(MemoryScope scope, long id, CancellationToken token = default)
@@ -430,7 +456,7 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
         {
             // The compare-and-set targets the version this detach wrote, so a row changed by anyone else,
             // including a second detach inside the same undo, stays untouched.
-            await Execute(c, tx, """
+            var restored = await Execute(c, tx, """
                 UPDATE memories SET status=$status,confidence=$confidence,source_message_id=$source,updated_at=$updated,
                   last_used_at=$used,state_version=state_version+1
                 WHERE id=$id AND scope_key=$s AND state_version=$expected
@@ -439,6 +465,9 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
                 ("$updated", (object?)item.UpdatedAt?.ToString("O") ?? DBNull.Value),
                 ("$used", (object?)item.LastUsedAt?.ToString("O") ?? DBNull.Value),
                 ("$id", item.Id), ("$s", item.ScopeKey), ("$expected", item.StateVersion + 1));
+            // State and evidence are one compare-and-set. Existence alone is not
+            // sufficient: a later manual edit can retain the row with new evidence.
+            if (restored != 1) continue;
             // An explicit memory deletion in between cascades the evidence away for good; re-attaching it
             // would both resurrect a deleted row's evidence and break the foreign key.
             if (await Number(c, tx, "SELECT COUNT(*) FROM memories WHERE id=$id AND scope_key=$s", token,
@@ -627,9 +656,33 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
             ("$ids", JsonSerializer.Serialize(inputs.TakeLast(16).ToArray())));
     }
 
+    internal static async Task RegisterRuntimePlanAsync(SqliteConnection c, SqliteTransaction tx, long planId,
+        string conversationId, MemoryScope scope, IReadOnlyList<long> inputs, CancellationToken token)
+    {
+        scope.Validate();
+        if (inputs.Count == 0 || inputs.Any(id => id <= 0) || inputs.Distinct().Count() != inputs.Count)
+            throw new ArgumentException("Memory provenance must contain distinct, real user-message IDs.", nameof(inputs));
+        if (await Number(c, tx, "SELECT COUNT(*) FROM conversations WHERE id=$id AND character_id=$c", token,
+                ("$id", conversationId), ("$c", scope.CharacterId)) != 1)
+            throw new ArgumentException("Conversation ownership mismatch.", nameof(scope));
+        var observed = await ReadInputs(c, tx,
+            new CompletedMemoryTurn(scope, conversationId, $"plan:{planId}", inputs, []), token);
+        if (observed.Count != inputs.Count)
+            throw new ArgumentException("Memory input provenance references a missing, non-user, or other-conversation message.", nameof(inputs));
+        await EnsureScope(c, tx, scope, token);
+        await Execute(c, tx, "INSERT OR IGNORE INTO memory_scope_conversations VALUES($c,$s)", token,
+            ("$c", conversationId), ("$s", scope.Key));
+        if (await Number(c, tx, "SELECT COUNT(*) FROM memory_scope_conversations WHERE conversation_id=$c AND scope_key=$s", token,
+                ("$c", conversationId), ("$s", scope.Key)) != 1)
+            throw new ArgumentException("Conversation is already bound to another memory scope.", nameof(scope));
+        await RegisterPlanAsync(c, tx, planId, scope, inputs, token);
+    }
+
     internal static async Task RecordDeliveryAsync(SqliteConnection c, SqliteTransaction tx, long planId,
         long deliveredId, CancellationToken token)
     {
+        if (await Number(c, tx, "SELECT COUNT(*) FROM memory_turn_sources WHERE plan_id=$p", token,
+                ("$p", planId)) != 1) return;
         await Execute(c, tx, "INSERT OR IGNORE INTO memory_turn_deliveries VALUES($p,$m)", token,
             ("$p", planId), ("$m", deliveredId));
         if (await Number(c, tx, "SELECT COUNT(*) FROM planned_messages WHERE reply_plan_id=$p AND state<>'delivered'", token,
@@ -647,10 +700,20 @@ public sealed class SqliteMemoryRepository(string databasePath) : IMemoryReposit
             }
         if (scope is null) return;
         var outputs = new List<long>();
-        await using (var cmd = Command(c, tx, "SELECT message_id FROM memory_turn_deliveries WHERE plan_id=$p ORDER BY message_id", ("$p", planId)))
+        var visible = new List<string>();
+        await using (var cmd = Command(c, tx, """
+            SELECT m.id,m.content FROM memory_turn_deliveries d JOIN messages m ON m.id=d.message_id
+            WHERE d.plan_id=$p AND m.conversation_id=$c AND m.role='assistant' AND m.source=$source
+            ORDER BY m.id
+            """, ("$p", planId), ("$c", conversation), ("$source", MessageSources.ModelReply)))
         await using (var r = await cmd.ExecuteReaderAsync(token))
-            while (await r.ReadAsync(token)) outputs.Add(r.GetInt64(0));
-        await RecordCompletedAsync(c, tx, new(scope, conversation, $"plan:{planId}", inputs, outputs), epoch, token);
+            while (await r.ReadAsync(token))
+            {
+                outputs.Add(r.GetInt64(0));
+                visible.Add(r.GetString(1));
+            }
+        if (outputs.Count > 0 && Pry.Core.TurnTaking.VisibleReply.HasVisibleContent(visible))
+            await RecordCompletedAsync(c, tx, new(scope, conversation, $"plan:{planId}", inputs, outputs), epoch, token);
         await Execute(c, tx, "DELETE FROM memory_turn_sources WHERE plan_id=$p; DELETE FROM memory_turn_deliveries WHERE plan_id=$p", token, ("$p", planId));
     }
 

@@ -49,7 +49,7 @@ public sealed class MessengerEventStreamControllerTests
         {
             var surface = new Surface();
             await Create(surface, new Room()).HandleEventAsync(Event(type));
-            Assert.Equal(["sending:False"], surface.Calls);
+            Assert.Equal(type == "turn.cancelled" ? ["sending:False", "status:已停止这轮回复"] : ["sending:False"], surface.Calls);
         }
     }
 
@@ -59,7 +59,7 @@ public sealed class MessengerEventStreamControllerTests
         var surface = new Surface();
         await Create(surface, new Room()).HandleEventAsync(Event("turn.failed"));
 
-        Assert.Equal(["sending:False", "status:模型回复失败，请重试"], surface.Calls);
+        Assert.Equal(["sending:False", $"status:{PryErrorPresenter.DescribeTurnFailure(null, null, null).Body}"], surface.Calls);
     }
 
     [Fact]

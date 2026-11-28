@@ -146,14 +146,17 @@ public sealed class NarrativeCommitWriter
                 state);
         }
 
-        if (!commit.ProcessedThrough.AdvancesPast(state.ProcessedThrough))
+        var unchangedForBackground = request.IsInputFreeAdvance
+            && request.ProcessedThroughAtIssue == state.ProcessedThrough
+            && commit.ProcessedThrough == state.ProcessedThrough;
+        if (!unchangedForBackground && !commit.ProcessedThrough.AdvancesPast(state.ProcessedThrough))
         {
             return ConditionalCommitOutcome.No(NarrativeContractReason.WatermarkNotAdvancing,
                 $"消费水位停留在 {state.ProcessedThrough.Seq}，提交声称 {commit.ProcessedThrough.Seq}："
                 + "水位不前进的提交等于重复消费。", state);
         }
 
-        if (!commit.ProcessedThrough.WithinBatch(request.BatchHighestSeq))
+        if (!commit.ProcessedThrough.WithinBatch(request.ConsumptionUpperBound))
         {
             return ConditionalCommitOutcome.No(NarrativeContractReason.ProcessedBeyondBatch,
                 $"提交把水位报到 {commit.ProcessedThrough.Seq}，而宿主签发的批次上界是 {request.BatchHighestSeq}。",

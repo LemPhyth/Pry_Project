@@ -93,12 +93,22 @@ public sealed class DataBackupService(BackupInclusionPolicy? policy = null, IBac
         }
         if (manifest.Database is not null)
         {
-            var snapshot = Path.Combine(bundlePath, manifest.Database.RelativePath);
+            var section = manifest.Database;
+            var snapshot = Path.Combine(bundlePath, BackupInclusionPolicy.NormalizeBundleRelativePath(section.RelativePath));
+            if (section.Sha256 is not { Length: 64 } || !section.Sha256.All(Uri.IsHexDigit) || section.LengthBytes < 0)
+                throw new BackupIntegrityException("备份数据库快照缺少有效的原始 SHA-256 或长度，无法确认正文是否完整。" +
+                    "旧清单未记录这些凭据，不能自动恢复；原备份不会被改写。请保留原包，在隔离目录由对应版本工具核查，或从仍可读取的原数据重新备份。");
             if (!File.Exists(snapshot)) mismatches.Add($"{manifest.Database.RelativePath}（快照缺失）");
             else
             {
-                var (ok, report) = await SqliteBackupDiagnostics.IntegrityCheckAsync(snapshot, cancellationToken);
-                if (!ok) mismatches.Add($"数据库快照 integrity_check 未通过：{report}");
+                var (sha, length) = await new DiskBackupFileCopier().HashFileAsync(snapshot, cancellationToken);
+                if (!string.Equals(sha, section.Sha256, StringComparison.OrdinalIgnoreCase) || length != section.LengthBytes)
+                    mismatches.Add($"{section.RelativePath}（数据库快照散列或长度不符）");
+                else
+                {
+                    var (ok, report) = await SqliteBackupDiagnostics.IntegrityCheckAsync(snapshot, cancellationToken);
+                    if (!ok) mismatches.Add($"数据库快照 integrity_check 未通过：{report}");
+                }
             }
         }
         if (mismatches.Count > 0)
@@ -112,6 +122,10 @@ public sealed class DataBackupService(BackupInclusionPolicy? policy = null, IBac
     {
         var databasePath = Path.Combine(dataDirectory, BackupInclusionPolicy.DatabaseFileName);
         if (!File.Exists(databasePath)) return null; // 尚未建库的安装：没有数据库可快照，文件部分照常备份。
+        // The database is snapshotted before the root file-copy loop. Its own link
+        // check must run here, before SQLite opens a path outside the data boundary.
+        if (File.GetAttributes(databasePath).HasFlag(FileAttributes.ReparsePoint))
+            throw new BackupIntegrityException("数据库是链接／重解析点，备份不会跟随读取数据目录之外的数据库。请使用实际数据目录创建备份。");
         var snapshotPath = Path.Combine(bundlePath, "database", BackupInclusionPolicy.DatabaseFileName);
         Directory.CreateDirectory(Path.GetDirectoryName(snapshotPath)!);
         await SqliteBackupDiagnostics.CreateOnlineSnapshotAsync(databasePath, snapshotPath, cancellationToken);
@@ -120,7 +134,9 @@ public sealed class DataBackupService(BackupInclusionPolicy? policy = null, IBac
             throw new BackupIntegrityException(
                 $"在线快照未通过 PRAGMA integrity_check：{report}。备份已中止——半成品不配当备份。");
         var fingerprint = await SqliteBackupDiagnostics.CaptureFingerprintAsync(snapshotPath, cancellationToken);
-        return new BackupDatabaseSection { IntegrityCheck = report, Fingerprint = fingerprint };
+        var (sha, length) = await _copier.HashFileAsync(snapshotPath, cancellationToken);
+        return new BackupDatabaseSection { IntegrityCheck = report, Fingerprint = fingerprint,
+            Sha256 = sha, LengthBytes = length };
     }
 
     private async Task<(IReadOnlyList<BackupFileEntry> Files, IReadOnlyList<string> Excluded)> CopyIncludedFilesAsync(
@@ -131,6 +147,11 @@ public sealed class DataBackupService(BackupInclusionPolicy? policy = null, IBac
         foreach (var candidate in Directory.EnumerateFileSystemEntries(dataDirectory))
         {
             var name = Path.GetFileName(candidate);
+            if (File.GetAttributes(candidate).HasFlag(FileAttributes.ReparsePoint))
+            {
+                excluded.Add($"{name} 是链接／重解析点，备份不跟随到数据目录之外。");
+                continue;
+            }
             var isDirectory = Directory.Exists(candidate);
             if (!_policy.IsRootEntryIncluded(name, isDirectory)) { excluded.Add(_policy.ExclusionReason(name)); continue; }
             if (isDirectory) await CopyDirectoryAsync(dataDirectory, candidate, bundlePath, entries, cancellationToken);

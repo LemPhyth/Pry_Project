@@ -6,7 +6,8 @@ using Pry.Core.Models;
 
 namespace Pry.Core.Inference;
 
-public sealed class OpenAiCompatibleEmbeddingProvider(HttpClient client, ModelProfile profile) : IEmbeddingProvider
+public sealed class OpenAiCompatibleEmbeddingProvider(HttpClient client, ModelProfile profile,
+    Action<ChatUsageReport>? usageObserver = null) : IEmbeddingProvider
 {
     private int _dimensions;
     public string ModelId => profile.Id;
@@ -57,6 +58,12 @@ public sealed class OpenAiCompatibleEmbeddingProvider(HttpClient client, ModelPr
         }
         using (document)
         {
+            if (document.RootElement.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+            {
+                if (usage.TryGetProperty("prompt_tokens", out var prompt) && prompt.ValueKind == JsonValueKind.Number && prompt.TryGetInt64(out var input) && input >= 0 &&
+                    usage.TryGetProperty("total_tokens", out var total) && total.ValueKind == JsonValueKind.Number && total.TryGetInt64(out var count) && count == input)
+                    usageObserver?.Invoke(new(input, 0, count));
+            }
             if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array ||
                 data.GetArrayLength() == 0 || !data[0].TryGetProperty("embedding", out var embedding) ||
                 embedding.ValueKind != JsonValueKind.Array)

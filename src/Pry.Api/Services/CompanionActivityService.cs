@@ -44,7 +44,10 @@ public sealed class CompanionActivityService(MemoryDatabase database, TimeProvid
             var response = new CompanionActivityResponse(clientId, request.Sequence, clock.GetUtcNow() + LeaseDuration);
             if (previous is null || elapsed >= LeaseDuration || Busy(request) ||
                 previous.Request.ConversationId != request.ConversationId || idle < previous.IdleFor)
-                operations?.Invalidate();
+            {
+                operations?.Invalidate(conversation);
+                if (previous?.Request.ConversationId is { } oldRoom && oldRoom != conversation) operations?.Invalidate(oldRoom);
+            }
             _clients[clientId] = new(request, response, timestamp, idle);
             returned = previous is null || elapsed >= LeaseDuration ||
                 previous.Request.ConversationId != conversation || idle < previous.IdleFor;
@@ -61,7 +64,7 @@ public sealed class CompanionActivityService(MemoryDatabase database, TimeProvid
         clientId = ValidateId(clientId);
         using var state = operations is null ? null : await operations.EnterStateAsync(token);
         lock (_gate)
-            if (_clients.Remove(clientId)) operations?.Invalidate();
+            if (_clients.Remove(clientId, out var previous)) operations?.Invalidate(previous.Request.ConversationId);
     }
 
     public CompanionActivitySnapshot Snapshot(string conversationId)

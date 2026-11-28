@@ -146,6 +146,9 @@ public sealed record ResponsePlan(ResponseIntent Intent, IReadOnlyList<RuntimePl
     string? DoNothingReason = null, string Source = MessageSources.ModelReply, string? CommitToken = null,
     bool ProactiveOrigin = false)
 {
+    public IReadOnlyList<long> InputMessageIds { get; init; } = [];
+    public long? MemoryRevision { get; init; }
+    public Pry.Core.Narrative.PreparedNarrative? Narrative { get; init; }
     public static ResponsePlan Nothing(string reason) =>
         new(ResponseIntent.DoNothing, [], DoNothing: true, DoNothingReason: reason);
 

@@ -95,6 +95,7 @@ public sealed class ProactiveScheduler(MemoryDatabase database, BackendRuntime r
         try
         {
             var captured = await sessions.CaptureProactiveAsync(attempt, linked.Token);
+            var memoryRevision=await database.LongTerm.RevisionAsync(MemoryScope.ForCharacter(attempt.Policy.Policy.CharacterId),linked.Token);
             var content = await generator.GenerateAsync(attempt.Policy.Policy, linked.Token);
             linked.Token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(content)) throw new ProactiveOutputException("empty_output");
@@ -102,7 +103,7 @@ public sealed class ProactiveScheduler(MemoryDatabase database, BackendRuntime r
             var candidate = captured.Candidate with
             {
                 Plan = new ResponsePlan(ResponseIntent.ContinueTopic, [new RuntimePlannedMessage(0, content, null)],
-                    Source: MessageSources.Proactive, ProactiveOrigin: true)
+                    Source: MessageSources.Proactive, ProactiveOrigin: true){MemoryRevision=memoryRevision}
             };
             var report = await sessions.DeliverProactiveAsync(captured.Runtime, candidate,
                 async (permission, message, ct) =>
@@ -112,7 +113,7 @@ public sealed class ProactiveScheduler(MemoryDatabase database, BackendRuntime r
                     linked.Token.ThrowIfCancellationRequested();
                     var history = await database.GetProactiveHistoryAsync(attempt.Policy.Policy, clock.GetUtcNow(), ct);
                     if (!(await EvaluateAsync(attempt.Policy.Policy, history, true, ct)).Eligible) return null;
-                    return await database.CompleteProactiveAttemptAsync(attempt, message.Text!, clock.GetUtcNow(), ct, permission);
+                    return await database.CompleteProactiveAttemptAsync(attempt, message.Text!, clock.GetUtcNow(), ct, permission,memoryRevision);
                 }, linked.Token);
             outcome = report.Delivered == 1 ? "sent" : linked.IsCancellationRequested ? "cancelled" : "superseded";
         }

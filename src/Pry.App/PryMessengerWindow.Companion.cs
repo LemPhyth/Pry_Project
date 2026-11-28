@@ -15,10 +15,10 @@ public sealed partial class PryMessengerWindow
     private long _backgroundRevision, _messageLoadRevision;
     private IReadOnlyList<ChatMessage> _visibleMessages = [];
     private readonly DispatcherTimer _companionTimer = new() { Interval = TimeSpan.FromSeconds(15) };
-    private readonly SemaphoreSlim _activityGate = new(1, 1);
     private readonly string _activityClientId = Guid.NewGuid().ToString("N");
     private long _activitySequence;
     private DateTimeOffset _lastActivity = DateTimeOffset.UtcNow;
+    private bool _settingComposerText;
     private CancellationTokenSource? _gesture;
     private Flyout? _interactionFlyout;
     private bool _interactionBusy, _companionPolling, _markingRead, _updatingTimeline;
@@ -27,9 +27,18 @@ public sealed partial class PryMessengerWindow
 
     private void InitializeCompanionExperience()
     {
+        _composer.Changed = UpdateComposerAvailability;
         AddHandler(PointerPressedEvent, (_, _) => RecordActivity(), RoutingStrategies.Tunnel, true);
         AddHandler(KeyDownEvent, (_, _) => RecordActivity(), RoutingStrategies.Tunnel, true);
-        ComposerTextBox.TextChanged += (_, _) => RecordActivity();
+        // PropertyChanged is synchronous: a delayed TextChanged notification cannot
+        // mistake clearing/restoring a draft for the user starting to type.
+        ComposerTextBox.PropertyChanged += (_, change) =>
+        {
+            if (change.Property != TextBox.TextProperty) return;
+            _composer.DraftChanged(userEdit: !_settingComposerText);
+            if (_settingComposerText) return;
+            RecordActivity();
+        };
         MessageScroll.ScrollChanged += (_, _) => { _ = MarkVisibleReadAsync(); };
         Activated += (_, _) => { _ = MarkVisibleReadAsync(); };
         SizeChanged += (_, _) => UpdateHistoryLayout();
@@ -56,27 +65,32 @@ public sealed partial class PryMessengerWindow
     }
     private async Task RemoveActivityAsync()
     {
-        await _activityGate.WaitAsync();
-        try { await _api.RemoveCompanionActivityAsync(_activityClientId); } catch { }
-        finally { _activityGate.Release(); }
+        try { await _composer.RemoveActivityAsync(() => _api.RemoveCompanionActivityAsync(_activityClientId)); } catch { }
     }
     private void RecordActivity() { _lastActivity = DateTimeOffset.UtcNow; _ = ReportActivityAsync(); }
-    private async Task ReportActivityAsync()
+    private void SetComposerText(string text)
+    {
+        _settingComposerText = true;
+        try { ComposerTextBox.Text = text; }
+        finally { _settingComposerText = false; }
+    }
+    private async Task ReportActivityAsync(bool waitForPrevious = false)
     {
         if (_preferences is null || _allowClose) return;
-        if (!await _activityGate.WaitAsync(0)) return;
         try
         {
-            if (_allowClose) return;
-            await _api.ReportCompanionActivityAsync(_activityClientId, new ReportCompanionActivityRequest(
-                ++_activitySequence, _conversationId,
-                (int)Math.Clamp((DateTimeOffset.UtcNow - _lastActivity).TotalSeconds, 0, 86400),
-                IsTyping: (DateTimeOffset.UtcNow - _lastActivity).TotalSeconds < 3 || _sending,
-                IsRecording: _waveInput is not null, IsTranscribing: _speechBusy,
-                IsInteractionOpen: _interactionFlyout?.IsOpen == true || WorkspacePage.IsVisible));
+            await _composer.ReportActivityAsync(async () =>
+            {
+                if (_allowClose) return;
+                await _api.ReportCompanionActivityAsync(_activityClientId, new ReportCompanionActivityRequest(
+                    ++_activitySequence, _conversationId,
+                    (int)Math.Clamp((DateTimeOffset.UtcNow - _lastActivity).TotalSeconds, 0, 86400),
+                    IsTyping: _composer.IsTyping,
+                    IsRecording: _waveInput is not null, IsTranscribing: _speechBusy,
+                    IsInteractionOpen: _interactionFlyout?.IsOpen == true || WorkspacePage.IsVisible));
+            }, waitForPrevious);
         }
         catch { }
-        finally { _activityGate.Release(); }
     }
 
     private bool IsAtMessageBottom() => MessageScroll.Extent.Height - MessageScroll.Viewport.Height - MessageScroll.Offset.Y < 24;
@@ -160,8 +174,21 @@ public sealed partial class PryMessengerWindow
             foreach (var action in profile.Actions.Where(x => x.Enabled)) Action(action.Id, action.DisplayName);
             var settings = new Button { Content = "主动话题设置" };
             panel.Children.Add(new Border { Height = 1, Background = Services.PryVisualTheme.Get("Border"), Margin = new Thickness(0, 8) });
-            settings.Click += (_, _) => { flyout.Hide(); ShowWorkspacePage("主动话题", new ProactiveSettingsPanel(_api, character, room)); };
+            settings.Click += (_, _) => { flyout.Hide(); ShowWorkspacePage("主动话题", new ProactiveSettingsPanel(_api, character, room, _replyEngine == "narrator")); };
             panel.Children.Add(settings);
+            if (_replyEngine == "narrator")
+            {
+                var plans = new Button { Content = "查看／取消本房间续聊计划" };
+                plans.Click += (_, _) =>
+                {
+                    if (_conversationId != room || _replyEngine != "narrator") return;
+                    flyout.Hide();
+                    var pending = new NarrativeFollowupPanel(_api, room);
+                    pending.OpenContactSettings += () => ShowWorkspacePage("主动话题", new ProactiveSettingsPanel(_api, character, room, narrator: true));
+                    ShowWorkspacePage("稍后续聊计划", pending);
+                };
+                panel.Children.Add(plans);
+            }
             panel.Children.OfType<Button>().FirstOrDefault()?.Focus();
         }
         catch (Exception ex) { panel.Children.Clear(); panel.Children.Add(new TextBlock { Text = $"动作读取失败 · {Services.NoticeContentFactory.StatusText(ex)}", TextWrapping = Avalonia.Media.TextWrapping.Wrap }); }

@@ -23,6 +23,7 @@ public static class NoticeContentFactory
         error.Kind == PryErrorKind.Unknown ? "Pry 无法启动本地后端" : error.Headline;
 
     public static NoticeView Create(Exception error) => Build(PryErrorPresenter.Describe(error));
+    public static NoticeView Create(PryUserError error) => Build(error);
 
     private static NoticeView Build(PryUserError described)
     {

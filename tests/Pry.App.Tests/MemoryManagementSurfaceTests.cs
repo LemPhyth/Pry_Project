@@ -18,9 +18,13 @@ public sealed class MemoryManagementSurfaceTests
     public void Orphaned_memories_are_surfaced_through_the_scoped_details_read_path()
     {
         var source = Read("src", "Pry.App", WindowSource);
-        // 唯一的读列表来源必须换到作用域感知的 details；只留 legacy 列表就等于孤儿永远看不见。
+        // Legacy 仍读 scoped details。REL-02 的新链改用有界纯元数据分页；
+        // 原 GetMemories 读口保留为显式语义搜索，不能再要求整个文件只有一个调用点。
+        // NarrativeContinuitySurfaceTests 用真实控件/请求计数验证输入只读 page，语义搜索只在显式操作后发生。
         Assert.Equal(1, Occurrences(source, "GetMemoryDetailsAsync("));
-        Assert.Equal(1, Occurrences(source, "GetMemoriesAsync("));
+        Assert.Contains("if (_narrator) { await ReloadPageAsync(query); return; }", source, StringComparison.Ordinal);
+        Assert.Contains("GetMemoryPageAsync(_character.Id, after, 40, query)", source, StringComparison.Ordinal);
+        Assert.Contains("语义搜索（可能使用远端向量）", source, StringComparison.Ordinal);
         Assert.Contains("Status == \"orphaned\"", source, StringComparison.Ordinal);
         // 两组都得有独立标题，用户才看得见"分开"。
         Assert.Contains(InUse, source, StringComparison.Ordinal);
@@ -58,9 +62,9 @@ public sealed class MemoryManagementSurfaceTests
     public void No_internal_scale_leaks_into_the_memory_page()
     {
         var source = Read("src", "Pry.App", WindowSource);
-        // confidence / evidence 是记忆自己的数值，只作筛选依据，不作展示卖点（工单 §3.8）。
-        foreach (var forbidden in new[] { "Confidence", "Evidence" })
-            Assert.DoesNotContain(forbidden, source, StringComparison.Ordinal);
+        // REL-02 要求来源与证据可核对，旧“整个文件不得出现 Evidence”的假设退役。
+        // 内部 Confidence 仍不展示；新真实控件测试同时验证证据可见且内部数值不外露。
+        Assert.DoesNotContain("Confidence", source, StringComparison.Ordinal);
     }
 
     [Fact]

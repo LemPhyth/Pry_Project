@@ -12,7 +12,7 @@ namespace Pry.Core.Backup;
 public sealed record BackupBundleManifest
 {
     /// <summary>清单格式版本。与产品 schema 版本无关，改动它必须同步改读侧兼容。</summary>
-    public const int CurrentManifestVersion = 1;
+    public const int CurrentManifestVersion = 2;
 
     [JsonPropertyName("manifestVersion")] public required int ManifestVersion { get; init; }
 
@@ -47,8 +47,11 @@ public sealed record BackupBundleManifest
                 $"备份包 {Path.GetFileName(bundlePath)} 没有 {ManifestFileName}：备份集合不完整" +
                 "（备份中断的残骸没有清单，按未完成处理，不尝试拼凑）。");
         await using var stream = File.OpenRead(path);
-        return await JsonSerializer.DeserializeAsync<BackupBundleManifest>(stream, SerializerOptions, cancellationToken)
+        var manifest = await JsonSerializer.DeserializeAsync<BackupBundleManifest>(stream, SerializerOptions, cancellationToken)
                ?? throw new BackupIntegrityException($"备份清单无法解析：{path}");
+        if (manifest.ManifestVersion is < 1 or > CurrentManifestVersion)
+            throw new BackupIntegrityException($"不支持备份清单版本 {manifest.ManifestVersion}；本程序支持 1..{CurrentManifestVersion}。");
+        return manifest;
     }
 
     /// <summary>按 v4 §9.3：清单写在所有数据文件之后，用临时文件+改名落定，避免半截 JSON 被当成有效清单。</summary>
@@ -90,6 +93,11 @@ public sealed record BackupFileEntry
 public sealed record BackupDatabaseSection
 {
     [JsonPropertyName("relativePath")] public string RelativePath { get; init; } = "database/memory.db";
+
+    // Defaults allow old manifests to be parsed so verification can explain why a
+    // legacy snapshot cannot prove its original bytes. They never mean "skip hash".
+    [JsonPropertyName("sha256")] public string Sha256 { get; init; } = "";
+    [JsonPropertyName("lengthBytes")] public long LengthBytes { get; init; } = -1;
 
     [JsonPropertyName("integrityCheck")] public required string IntegrityCheck { get; init; }
 

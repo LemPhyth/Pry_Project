@@ -12,7 +12,8 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
     ConversationSessionService sessions, MediaAssetStore media, MemoryDatabase database,
     CharacterLearningCleanup learning,
     MemoryEmbeddingService? embeddings = null, CharacterInteractionProfileService? interactionProfiles = null,
-    CompanionOperationCoordinator? operations = null)
+    CompanionOperationCoordinator? operations = null, Pry.Api.Narrative.NarrativeHost? narrative = null,
+    Pry.Api.Narrative.ReplyEngineOptions? engine = null)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -404,6 +405,8 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
             {
                 await JsonConfiguration.SaveAsync(Path.Combine(CharacterDirectory, id + ".json"), character, ct);
                 await runtime.RefreshContentAsync(ct);
+                if (engine?.IsNarrator == true && engine.ProposalVersion == 2 && narrative is not null)
+                    await narrative.EnsureCharacterContinuityAsync(id, ct);
             }, token);
             return ToResponse(FindCharacter(id));
         }

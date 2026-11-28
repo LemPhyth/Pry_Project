@@ -170,7 +170,7 @@ public static class NarrativeDraftValidator
                 "感知引用指向了本批次之外的输入序号：角色不能自己造出没收到过的话。"));
         }
 
-        if (!content.ProcessedThrough.WithinBatch(request.BatchHighestSeq))
+        if (!content.ProcessedThrough.WithinBatch(request.ConsumptionUpperBound))
         {
             rejections.Add(new ContractRejection(NarrativeContractReason.ProcessedBeyondBatch,
                 $"消费水位 {content.ProcessedThrough.Seq} 越过批次上界 {request.BatchHighestSeq}。"));
@@ -197,7 +197,7 @@ public static class NarrativeDraftValidator
         switch (action.Mode)
         {
             case CommunicationMode.Immediate:
-                if (action.PlannedSegmentCount < 1 || action.PlannedSegmentCount > request.MaxOutboundSegments)
+                if (!request.CommunicationPermitted || action.PlannedSegmentCount < 1 || action.PlannedSegmentCount > request.MaxOutboundSegments)
                 {
                     rejections.Add(new ContractRejection(NarrativeContractReason.ActionSegmentCountInvalid,
                         $"即时动作 {action.ActionId} 的段数 {action.PlannedSegmentCount} 超出宿主上限 "

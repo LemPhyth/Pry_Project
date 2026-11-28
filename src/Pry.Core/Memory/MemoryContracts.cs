@@ -78,6 +78,20 @@ public interface IMemoryRepository
     Task FailAsync(MemoryJob job, ConsolidationPolicy policy, DateTimeOffset now, CancellationToken token = default);
 }
 
+// Optional production read port. Small in-memory prototypes can keep implementing IMemoryRepository;
+// SQLite callers must not hydrate a complete memory/evidence history to construct a prompt or a page.
+public interface IBoundedMemoryRepository
+{
+    Task<IReadOnlyList<MemoryEntry>> QueryCandidatesAsync(MemoryQuery query, int limit,
+        CancellationToken token = default);
+    Task<IReadOnlyList<MemoryEntry>> GetByIdsAsync(MemoryScope scope, IReadOnlyList<long> ids,
+        CancellationToken token = default);
+    Task<MemoryEntryPage> ListPageAsync(MemoryScope scope, long afterId, int limit, string? query = null,
+        CancellationToken token = default);
+}
+
+public sealed record MemoryEntryPage(IReadOnlyList<MemoryEntry> Items, long? NextCursor);
+
 public interface IMemoryWriteback
 {
     Task<WritebackReceipt> SubmitAsync(CompletedMemoryTurn turn, CancellationToken token = default);

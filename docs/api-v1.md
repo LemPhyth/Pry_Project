@@ -1,5 +1,9 @@
 # Pry Backend API v1
 
+## PRY-START-01 增量（2026-11-11）
+
+`GET /api/v1/conversations/{id}/runtime-state` 新增 `replyEngine`，值为 `legacy`、`legacy-scene` 或 `narrator`，供界面和验证区分实际路径。隔离要求、错误码与当前支持范围见 [Narrator 实验说明](narrator-experiment.md)。schema v11 加入会话持久删除门禁；迟到写入已删除 ID 返回 `410 conversation_deleted`，不能复活会话。普通聊天的真实输入 ID 和最终实际送达 ID 已接入显式事实记忆入队；候选仍受原抽取规则、证据及置信度边界限制。
+
 ## MEM-005 记忆管理增量
 
 - `GET /api/v1/memories/details?characterId={id}`：返回 `MemoryDetailsResponse[]`，含 status、confidence、origin、revision、topicKey 和 evidence（messageId、conversationId、excerpt）；只读，不运行抽取。
@@ -587,8 +591,127 @@ Windows 下由 Pry 启动的 `llama-server` 会加入带 `kill-on-close` 的 Job
 本地 `sherpa-onnx` 配置要求绝对模型目录，并验证 `model.int8.onnx` 与 `tokens.txt`；在线转写地址必须使用 HTTPS，回环开发地址可以使用 HTTP。响应不返回目录、服务地址或密钥。
 客户端必须使用语音模型响应的 `available` 字段决定能否开始录音，不得尝试读取后端模型目录。
 
-## 尚未冻结的接口
+## Narrator 实验增量（PRY-NEXT-02）
+
+仅在 `Pry:ReplyEngine=narrator` 且显式实验开关和独立数据目录满足时可用，默认旧链不变。相同本机令牌及协议头规则适用。
+
+- `GET /api/v1/conversations/{id}/narrative-intents`：当前房间最近 256 条显式续聊意图。
+- `POST /api/v1/conversations/{id}/narrative-intents`：`sourceMessageId` 为本房间真实用户消息且对应已完成的新叙事回合；`idempotencyKey` 非空且不超过 128；`dueAtUtc` 在未来 7 天内，`expiresAtUtc` 晚于到期且最多相差一天。相同 key/参数返回原记录，即使已经到期；改变参数返回 409 `idempotency_conflict`。
+- `DELETE /api/v1/conversations/{id}/narrative-intents/{intentId}`：取消未完成计划。已完成记录不反转；不会删除已经送达的消息。
+
+响应包含 `id/conversationId/sourceMessageId/topic/dueAtUtc/expiresAtUtc/state/reason/deliveredMessageId`。`pending` 等候评估，`evaluating/prepared` 在途；`sent` 仅实际保存消息后成立，`silent` 是合法沉默，`cancelled/expired/failed/timed_out` 均不等于回复成功。只受理到期评估，不承诺发送。现有主动策略仍控制静默时段、活动、冷却和调用预算，后台仅使用已加载模型。不同角色/房间、助手消息、已失效来源返回 409 `intent_source_unavailable`；非新叙事模式 409 `narrator_required`；全局待处理达到 64 条返回 409 `intent_capacity`；时间/字段非法返回 400；资源不存在为 404。
+
+Narrator 模式下 `/characters/{id}/proactive-status` 读取实际意图账；`no_due_intent/intent_scheduled/generating` 区分无计划、尚未到期和评估中。`sentToday` 是实际送达数，每日调用预算还计入失败、取消和沉默的已开始评估，删除聊天不会回退使用量。
+
+SSE 新增 `turn.outcome`，含 `turnId/generationId/outcome/reason/currentTurnId`。所有终局可观测，只有实际送达仍发布 `turn.completed`。客户端把沉默、失败、取消、等待作为宿主状态显示，不能插入角色消息；有更新活动轮次时忽略更旧的终局提示。该字段是加法兼容，不改变消息来源或持久事件游标。
+
+## 后续接口
 
 后端 v1 所需能力已经冻结。桌面客户端切换完成前，仍不得与 API 同时修改同一数据目录。
 
 契约已冻结、实现尚未落地的项：无。M0-d 的 `runtime.json` 端口发现与本机会话令牌（见开头基础地址段与"本机会话令牌与进程发现"一节）、持久事件游标与 `stream.resumed`（M0-c，随 schema v9）均已落地；发现的写侧与读侧都在 2026-09-21 各有一条用例守着（`SessionTokenTests` 判写，`RuntimeDiscoveryTests`/`RuntimeDiscoveryProcessTests` 判读）。尚未落地的是 WebSocket 传输本身（M1），届时握手必须携带同一令牌。
+
+## PRY-REL-01 增量：Narrator 的 API 许可、用量与失败详情（2026-11-17）
+
+本节说明第一阶段候选的实际接口与口径，补充上文历史接口说明；实现存在不等于真实 API、桌面或作者体验已经验收。正式默认仍为旧链。本阶段的新后台 API 控制针对 `narrator`，不将旧回复链的后台行为自动纳入这项许可。界面只在 Narrator 主动设置中提供新控制，旧链保留原策略及明确的适用范围提示。
+
+以下接口沿用本机令牌、协议头及 ProblemDetails；仅操作本地宿主的模型政策和调用账，读取用量不触发 Provider 请求。`modelId` 为模型配置 ID：同一 ID 跨全部角色/会话共享，不按同一 Provider 账号或远端型号合并不同配置的额度。`local-llama` 不适用这些 API 政策入口。
+
+### 模型政策与用量
+
+- `GET /api/v1/models/{modelId}/api-usage` → `ApiUsageResponse`。
+- `PUT /api/v1/models/{modelId}/api-call-policy`，正文为 `SaveApiCallPolicyRequest` → `ApiCallPolicyResponse`。
+
+```json
+{
+  "expectedRevision": 0,
+  "allowBackgroundCalls": false,
+  "dailyBackgroundLimit": 3
+}
+```
+
+未保存政策时返回 `revision=0`、`allowBackgroundCalls=false`、`dailyBackgroundLimit=3`。每日后台上限须为 1–100 的整数，expectedRevision 不能为负；每次成功保存推进 revision，不用前端保存值代替服务端回执。CAS 冲突后重新 GET 核对，不自动覆盖其他写者；回执丢失时也先重读，不假称保存失败或自动重放。
+
+政策响应为 `modelId/revision/allowBackgroundCalls/dailyBackgroundLimit`。它与角色的 `proactive-policy.enabled`、目标会话、静默时段和原 DailyLimit 完全独立；登记一次续聊、允许后台模型评估、允许实际发消息三者不互相授权。API 许可不会改变当前文字或向量模型选择。
+
+| 用量响应字段 | 口径 |
+|---|---|
+| `policy` | 此模型当前 API 政策，不是主动发送策略 |
+| `periodStartUtc/resetsAtUtc` | 按尝试开始时间划分的 UTC 自然日，半开区间 `[start,end)`；客户端可转换为本地时间显示。与原主动策略的时区日界分别计算 |
+| `foregroundCalls` | 当日非下述两类后台用途的尝试，包含 `foreground_chat` 和用途未细分的 `foreground_other`；不能凭 fallback 推断其一定由前台触发 |
+| `backgroundCalls` | 当日 `background_followup` 与 `background_embedding` 的尝试合计，二者共享该模型的后台额度 |
+| `backgroundRemaining` | 服务端按政策上限减已用、最低为零计算；客户端不得由 `sentToday` 或送达数倒算 |
+| `deliveredMessages` | 按本日开始的调用中，已记录实际送达消息的调用数；本阶段每轮最多一个气泡，送达数不等于尝试数 |
+| `knownPromptTokens/knownCompletionTokens/knownTotalTokens` | Provider 已报告的输入/输出/总 token 合计；不是估算，不代表未知部分为零 |
+| `unknownUsageCalls` | 没有 Provider usage 的调用数，必须单列；取消、断流、在途或重启后结果未知不能伪装为已确认零消耗 |
+| `recentCalls` | 此模型最近最多 20 条，可跨日，不是本日全量；按开始时间和 ID 倒序 |
+
+**尝试为保守的本地领取/开始口径，不是已经证实发出 HTTP 的次数。** 预算先原子预留，随后才复核许可并进入 Provider；许可竞态或取消可能在发 HTTP 前失败，该尝试仍保留并计入额度。失败、合法沉默、取消和宿主重启也不退回已领取额度，删除聊天不会重获额度。请求在领取前因关闭许可或额度不足被拒，不新增调用账。实际是否被上游受理及费用不能只靠该计数判断。
+
+调用记录字段为 `id/purpose/startedAtUtc/completedAtUtc/outcome/usageStatus/promptTokens/completionTokens/totalTokens/errorCode/delivered`。`completedAtUtc` 及三项 token 可以为 null。`usageStatus` 当前仅有 `provider`（实报）和 `unknown`；缺失 token 显示未知/未提供，不能补成零。本阶段不提供估算 token 或金额，也不将 token 记录当作 Provider 最终账单。
+
+用途：
+
+- `foreground_chat`：Narrator 前台对话。
+- `background_followup`：用户有来源的一次续聊评估。
+- `background_embedding`：已有远端记忆向量索引/查询，保守占其模型后台额度。关闭此模型许可时不允许新的受控向量请求；本阶段不新增远端向量服务，也不因展示此用途就宣称 Narrator 的当前关键词检索会调用向量模型。
+- `foreground_other`：其他模型调用的 fallback，用途未细分；不能把它当作已确认的前台身份或旧链已纳入后台许可的证明。
+
+`outcome` 当前包括 `started/response_completed/failed/cancelled/interrupted/rejected/silent/accepted/delivered`。`response_completed` 只表示 Provider 流结束，`accepted` 仅表示合法并等待投递，`silent` 为合法沉默但仍占尝试。是否实际送达须检查 `delivered`；不得把 Provider 完流或宿主通过校验显示成已发送。重启会将未结束的 started 记录改为 `interrupted`（`host_restarted`），保留已用次数及未知用量，不自动重发。
+
+### 许可变化、错误与兼容
+
+Narrator 续聊仍须通过原主动策略、目标、活动、静默、前台优先和已加载模型检查；API 尝试上限在调用前原子领取。保存 API 政策会使相关旧后台资格失效，并尝试取消在途调用；准备提交与实际投递还核验调用捕获的 policy revision。**关闭再开启不会复活旧结果**，即使新许可又变为 true；已实际发送的消息不反转，上游已经受理的请求仍可能产生消耗。
+
+政策接口错误：400 `validation_error`（上限或版本非法）、404 `resource_not_found`（模型不存在）、409 `api_model_required`（local-llama）、409 `revision_conflict`（CAS 失配）。它们不表示 Provider 已调用。模型链中另有 `api_background_disabled/api_background_limit/api_call_permission_changed/api_acceptance_limit` 等安全错误码；最后一项为隔离验收的总调用保护，不是用户每日额度。异步生成错误通过回合事件呈现；若从同步模型入口返回，沿用该入口的 ProblemDetails/HTTP 映射，不将这些错误都约定为政策 PUT 的 409。
+
+`turn.failed` 增量载荷：
+
+```json
+{
+  "conversationId": "synthetic-room",
+  "turnId": 2,
+  "generationId": 1,
+  "currentTurnId": null,
+  "code": "context_overflow",
+  "message": "本轮输入或必需上下文超出上限，请缩短输入或调整模型上下文设置。",
+  "retryable": false,
+  "traceId": "turn-2-g1"
+}
+```
+
+`message` 是服务端安全说明，不含提示、模型草稿或密钥；traceId 是回合诊断标识，需连同 conversationId/turnId/generationId 定位，不能视为跨全部房间唯一。客户端通过统一映射显示用户文案，并提供可展开/复制详情；错误作为宿主状态，不插入角色消息。忽略更旧 turn/generation、外房间或旧订阅错误，Idle 和补历史不清除当前失败，下一非 Idle/切房清除。`turn.outcome` 仍区分沉默、取消与失败，简略 outcome 不覆盖已收到的丰富 failed 详情。
+
+字段和端点是加法兼容。旧事件缺诊断字段时保留安全兜底，不发明诊断身份；旧服务端缺用量端点或返回不完整回执时显示不可用/未确认，不显示假零或自动打开许可。`retryable=true` 不授权重新生成：结果或用量未知时先查历史/回合与调用记录，避免第二次生成、双写或双计费。
+
+源码依据：[DTO](../src/Pry.Contracts/ApiUsageContracts.cs)、[接口服务](../src/Pry.Api/Services/ApiUsageService.cs)、[调用观察](../src/Pry.Api/Services/ModelCallTracker.cs)、[保守预算与账](../src/Pry.Core/Memory/MemoryDatabase.ApiCalls.cs)、[Narrator 提交](../src/Pry.Api/Narrative/NarrativeHost.cs)、[实际投递](../src/Pry.Core/Narrative/Storage/NarrativeSqliteStore.Runtime.cs)、[错误事件](../src/Pry.Api/Runtime/RuntimeAdapters.cs)。
+
+## PRY-REL-02：叙事资料、状态与生活控制（2026-11-17）
+
+本节为显式 Narrator v2 实验的加法接口。正式默认仍为旧链；schema 14 不能由只支持 schema 13 的程序直接打开。模型提案版本由宿主 `Pry:NarrativeProposalVersion=2` 选择，v1 保持原三字段；v2 严格为 `version/prose/mode/perceivedSeqs/cognitions/changes/intentions` 七字段。不支持的版本、来源或格式明确拒绝，没有旧链回退。
+
+以下角色路径前缀为 `/api/v1/characters/{characterId}`。请求/响应为 camelCase JSON；完整字段见 [连续性 DTO](../src/Pry.Contracts/NarrativeContinuityContracts.cs)。
+
+| 方法与路径 | 请求/语义 |
+|---|---|
+| `GET narrative-continuity` | 读取稳定实例、Canon/状态版本、有效近况、Overlay、表达经验、继承结果和生活许可/状态。未初始化返回版本0及空资料；GET不隐性创建身份或调用模型。 |
+| `GET narrative-cognitions?kind=&cursor=&limit=40` | 按认知性质分页，limit为1～100，cursor最长256；空筛选等同无筛选。不以此端点改变事实或确认用户同意。 |
+| `PUT narrative-life-policy` | `expectedRevision/enabled/sceneIntervalSeconds/idempotencyKey`；默认关闭，默认间隔7200秒。只授予生活许可，不连带允许付费或联系。 |
+| `PUT narrative-state` | `expectedCanonRevision/expectedStateRevision/domain/text/idempotencyKey`；domain为scene、mood、motive或relationship，仅motive允许空文本结束动机。初始0/0可原子引导为Canon1/状态0。 |
+| `POST narrative-state/{overlayId}/revert` | 上述两版本加`expectedSourceRevision/idempotencyKey`；来源版本取`overlay.source.revision`，不是Overlay自己的revision。冲突不覆盖较新手工修改或丢恢复记录。 |
+| `POST narrative-cognitions/{cognitionId}/forget` | `expectedRevision/idempotencyKey`；清除/失效相应来源派生物。 |
+| `POST narrative-cognitions/{cognitionId}/confirm` | 同上。仅合格提议可经作者明确确认形成约定，普通表达认可不是用户同意证据。 |
+
+状态/认知变更返回`outcome/reason/revision/id`；冲突409、缺项404、无效或不合格400。CAS冲突须重新读取；同key、同内容的确认回执可重查/重放，不以新key盲目再写。
+
+`GET /api/v1/memories/page?characterId=...&after=0&limit=40&query=...`返回`items/nextCursor`，limit为1～100；此路径只读已有资料，不请求Embedding。UI语义检索为另一次明确动作，仍受原有远端许可与账本约束。
+
+`/api/v1/conversations/{room}/messages/{messageId}/expression-feedback`现支持：GET资格/状态/版本；POST `{approved,idempotencyKey,expectedRevision}`；DELETE `{expectedRevision,idempotencyKey}`撤回。只有宿主核验实际送达及有效来源的助手消息可学习；`recorded`仅表示反馈已记录，表达经验还可能因长度/安全规则被拒绝。正向经验、反对表达、撤回分别显示，不把它们写成事实确认。相同key不会重复学习；撤回不自动复活曾抑制的旧经验。
+
+`narrative-intents`沿用既有会话端点。`sourceMessageId`可空，`sourceKind`为`user_message/narrative_commit/scene`，原生/场景来源用真实`sourceCommitId`，不用消息0。生活关闭时，原生意图仍由5秒宿主唤醒同步为可查看、可取消的元数据；这不允许评估或调用API。场景只在生活允许时产生；`advanced`表示角色世界已评估更新，不表示已经发消息或兑现承诺。GET不自动补跑到期事件。
+
+后台用途明确为`background_followup/background_embedding/background_intent/background_scene`，共用原模型级UTC日账及原子上限；未知用途拒绝。生活、后台API、目标会话联系三条许可独立；联系关闭时只可提交合法的世界更新。尝试、已报token、未知usage和实际投递分账，关后再开不恢复旧revision结果。
+
+显式遗忘另有`memory_scopes.privacy_forget_before`；普通手动记忆编辑的抽取去重水位不再误清全部角色派生状态。新提交也拒绝重新绑定隐私水位以前的消息。旧版首次升级无法区分的水位保守继承。恢复旧快照须显式合并同谱系的当前隐私账和调用账；直接换回旧程序不是回退方案。
+
+明确用户资料的有限整句回忆问法，Narrator v2按既有问句语法仅带Canon、当前输入、有效用户资料和定性Overlay，排除可错角色认知、柔性表达经验及旧助手原话；普通叙事不变，存储历史不删除。依赖只绑定实际发给模型的Compiler来源，同时始终保留全部当前批次输入，Canon/状态/记忆epoch/生活CAS不放宽。问法以`MemoryQueryService.IsExplicitOwnFactRecall`为准，不保证任意复杂同义问句。

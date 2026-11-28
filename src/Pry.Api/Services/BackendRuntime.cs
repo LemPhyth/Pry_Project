@@ -8,7 +8,8 @@ namespace Pry.Api.Services;
 
 public sealed class BackendRuntime(IConfiguration configuration, ModelProcessRegistry registry,
     ILogger<BackendRuntime> logger, ModelPerformancePolicy? performancePolicy = null,
-    LocalModelDiscoveryService? modelDiscovery = null) : IHostedService
+    LocalModelDiscoveryService? modelDiscovery = null, ModelCallTracker? callTracker = null,
+    Pry.Api.Logging.LogRedactor? logRedactor = null) : IHostedService
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
@@ -61,7 +62,9 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
         }
     }
     public string? ActiveTextModelId => _preferences.ActiveModelId ?? _preferences.ModelTuning.ActiveModelId ?? _settings?.ActiveModelId;
-    public string? ActiveVisionModelId => _preferences.ActiveVisionModelId ?? _settings?.VisionModelId;
+    // Null is the saved "no separate vision model" choice, not an instruction to
+    // resurrect the bundled default. A vision-capable text model still handles images.
+    public string? ActiveVisionModelId => _preferences.ActiveVisionModelId;
     public TurnTakingSettings TurnSettings => _preferences.TurnTakingOverride ?? _settings?.TurnTaking ?? new TurnTakingSettings();
     public UserPreferences Preferences => _preferences;
     public IReadOnlyList<CharacterDefinition> Characters => _characters;
@@ -157,6 +160,9 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
                 .Select(ResolveProfile).ToDictionary(x => x.Id, StringComparer.Ordinal);
             var textId = ActiveTextModelId ?? throw new InvalidOperationException("未配置文字模型。");
             if (!profiles.TryGetValue(textId, out var textProfile)) throw new InvalidOperationException($"找不到文字模型配置 {textId}。");
+            if (textProfile.Provider != "local-llama" && Uri.TryCreate(textProfile.BaseUrl, UriKind.Absolute, out var remoteUri)
+                && remoteUri.Host.Equals("api.deepseek.com", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(textProfile.ApiKey))
+                throw new Pry.Core.Inference.ModelProviderException("provider_auth", "本机缺少此DeepSeek模型的进程凭据，请使用受保护的隔离启动入口。", false);
             var serverPath = ResolveAssetPath(_settings.LlamaServerPath);
             var textHandle = await registry.GetAsync(serverPath, textProfile, _lifetime.Token);
             _activeTextHandle = textHandle;
@@ -169,7 +175,7 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
             var models = visionHandle is null || ReferenceEquals(visionHandle, textHandle)
                 ? new[] { textHandle.Model }
                 : new[] { textHandle.Model, visionHandle.Model };
-            var router = new ModelRouter(models, textId, visionHandle?.Model.Profile.Id);
+            var router = new ModelRouter(models.Select(m => callTracker?.Wrap(m) ?? m), textId, visionHandle?.Model.Profile.Id);
             _components = new RuntimeComponents(router, Stickers, _characters);
             _state = "ready"; return _components;
         }
@@ -189,6 +195,8 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
 
     private ModelProfile ResolveProfile(ModelProfile profile)
     {
+        var credential = Environment.GetEnvironmentVariable($"PRY_API_KEY_{profile.Id.Replace('-', '_').ToUpperInvariant()}");
+        logRedactor?.RegisterSecret(credential);
         var tuning = _preferences.ModelTunings.TryGetValue(profile.Id, out var value) ? value : null;
         profile = tuning is null ? profile : profile with
         {
@@ -200,7 +208,7 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
         {
             ModelPath = string.IsNullOrWhiteSpace(profile.ModelPath) ? profile.ModelPath : ResolveAssetPath(profile.ModelPath),
             MmprojPath = string.IsNullOrWhiteSpace(profile.MmprojPath) ? profile.MmprojPath : ResolveAssetPath(profile.MmprojPath),
-            ApiKey = Environment.GetEnvironmentVariable($"PRY_API_KEY_{profile.Id.Replace('-', '_').ToUpperInvariant()}")
+            ApiKey = credential
         };
     }
 
@@ -239,6 +247,13 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
         {
             _preferences = await JsonConfiguration.LoadAsync<UserPreferences>(preferencesPath, token);
             _preferences = MigrateLegacyBundledModelDefaults(_preferences);
+        }
+        else
+        {
+            // Seed resource defaults once. Thereafter preferences, including an explicit
+            // null selection, are authoritative across reloads and restarts.
+            _preferences = new UserPreferences { ActiveVisionModelId = _settings.VisionModelId };
+            await JsonConfiguration.SaveAsync(preferencesPath, _preferences, token);
         }
         await ScanModelsCoreAsync(token);
         _characters = await LoadCharactersAsync(resourceDirectory, dataDirectory, token);

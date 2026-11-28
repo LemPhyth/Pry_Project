@@ -82,6 +82,8 @@ public sealed class PryBackendClient
     }
 
     public Task<RuntimeStatusResponse> GetRuntimeAsync(CancellationToken token = default) => GetAsync<RuntimeStatusResponse>("api/v1/runtime", token);
+    public Task<ConversationRuntimeStateResponse> GetConversationRuntimeAsync(string id, CancellationToken token = default) =>
+        GetAsync<ConversationRuntimeStateResponse>($"api/v1/conversations/{Escape(id)}/runtime-state", token);
     public Task<ConversationReadStateResponse> GetConversationReadStateAsync(string id, CancellationToken token = default) =>
         GetAsync<ConversationReadStateResponse>($"api/v1/conversations/{Escape(id)}/read-state", token);
     public Task<ConversationReadStateResponse> MarkConversationReadAsync(string id, long throughMessageId,
@@ -111,11 +113,41 @@ public sealed class PryBackendClient
     public Task DeleteConversationAsync(string id, bool forgetExclusiveMemories = false, CancellationToken token = default) => SendNoContentAsync(HttpMethod.Delete,
         $"api/v1/conversations/{Escape(id)}?forgetExclusiveMemories={forgetExclusiveMemories.ToString().ToLowerInvariant()}", null, token);
     public Task<SubmitTurnResponse> SubmitTurnAsync(string id, SubmitTurnRequest request, CancellationToken token = default) => SendAsync<SubmitTurnResponse>(HttpMethod.Post, $"api/v1/conversations/{Escape(id)}/turns", request, token);
+    public Task<IReadOnlyList<NarrativeIntentResponse>> GetNarrativeIntentsAsync(string conversationId, CancellationToken token = default) =>
+        GetAsync<IReadOnlyList<NarrativeIntentResponse>>($"api/v1/conversations/{Escape(conversationId)}/narrative-intents", token);
+    public Task<NarrativeIntentResponse> ScheduleNarrativeIntentAsync(string conversationId, ScheduleNarrativeIntentRequest request,
+        CancellationToken token = default) => SendAsync<NarrativeIntentResponse>(HttpMethod.Post,
+            $"api/v1/conversations/{Escape(conversationId)}/narrative-intents", request, token);
+    public Task CancelNarrativeIntentAsync(string conversationId, string intentId, CancellationToken token = default) =>
+        SendNoContentAsync(HttpMethod.Delete, $"api/v1/conversations/{Escape(conversationId)}/narrative-intents/{Escape(intentId)}", null, token);
     public Task CancelTurnAsync(string id, CancellationToken token = default) => SendNoContentAsync(HttpMethod.Post, $"api/v1/conversations/{Escape(id)}/turns/cancel", null, token);
     public Task<ConversationMutationResponse> DeleteMessageAsync(string conversationId, long messageId, CancellationToken token = default) => SendAsync<ConversationMutationResponse>(HttpMethod.Delete, $"api/v1/conversations/{Escape(conversationId)}/messages/{messageId}", null, token);
     public Task RegenerateAsync(string conversationId, long messageId, CancellationToken token = default) => SendNoContentAsync(HttpMethod.Post, $"api/v1/conversations/{Escape(conversationId)}/messages/{messageId}/regenerate", null, token);
     /// <summary>用户对一条已投递回复的显式表态（高级开关打开后界面才给这个入口）。服务端怎么拒的就怎么抛上来，客户端不替它猜。</summary>
     public Task<ExpressionFeedbackResponse> SendExpressionFeedbackAsync(string conversationId, long messageId, bool approved, CancellationToken token = default) => SendAsync<ExpressionFeedbackResponse>(HttpMethod.Post, $"api/v1/conversations/{Escape(conversationId)}/messages/{messageId}/expression-feedback", new ExpressionFeedbackRequest(approved), token);
+    public Task<NarrativeFeedbackStateResponse> GetNarrativeFeedbackAsync(string conversationId, long messageId, CancellationToken token = default) =>
+        GetAsync<NarrativeFeedbackStateResponse>($"api/v1/conversations/{Escape(conversationId)}/messages/{messageId}/expression-feedback", token);
+    public Task<ExpressionFeedbackResponse> SendNarrativeFeedbackAsync(string conversationId, long messageId, ExpressionFeedbackRequest request, CancellationToken token = default) =>
+        SendAsync<ExpressionFeedbackResponse>(HttpMethod.Post, $"api/v1/conversations/{Escape(conversationId)}/messages/{messageId}/expression-feedback", request, token);
+    public Task<NarrativeMutationResponse> RevokeNarrativeFeedbackAsync(string conversationId, long messageId, RevokeNarrativeFeedbackRequest request, CancellationToken token = default) =>
+        SendAsync<NarrativeMutationResponse>(HttpMethod.Delete, $"api/v1/conversations/{Escape(conversationId)}/messages/{messageId}/expression-feedback", request, token);
+
+    public Task<NarrativeContinuityResponse> GetNarrativeContinuityAsync(string characterId, CancellationToken token = default) =>
+        GetAsync<NarrativeContinuityResponse>($"api/v1/characters/{Escape(characterId)}/narrative-continuity", token);
+    public Task<NarrativeCognitionPageResponse> GetNarrativeCognitionsAsync(string characterId, string? kind = null, string? cursor = null, int limit = 40, CancellationToken token = default) =>
+        GetAsync<NarrativeCognitionPageResponse>($"api/v1/characters/{Escape(characterId)}/narrative-cognitions?kind={Escape(kind ?? "")}&cursor={Escape(cursor ?? "")}&limit={Math.Clamp(limit, 1, 100)}", token);
+    public Task<NarrativeMutationResponse> ForgetNarrativeCognitionAsync(string characterId, string cognitionId, MutateNarrativeCognitionRequest request, CancellationToken token = default) =>
+        SendAsync<NarrativeMutationResponse>(HttpMethod.Post, $"api/v1/characters/{Escape(characterId)}/narrative-cognitions/{Escape(cognitionId)}/forget", request, token);
+    public Task<NarrativeMutationResponse> ConfirmNarrativeCognitionAsync(string characterId, string cognitionId, MutateNarrativeCognitionRequest request, CancellationToken token = default) =>
+        SendAsync<NarrativeMutationResponse>(HttpMethod.Post, $"api/v1/characters/{Escape(characterId)}/narrative-cognitions/{Escape(cognitionId)}/confirm", request, token);
+    public Task<NarrativeLifePolicyResponse> SaveNarrativeLifePolicyAsync(string characterId, SaveNarrativeLifePolicyRequest request, CancellationToken token = default) =>
+        SendAsync<NarrativeLifePolicyResponse>(HttpMethod.Put, $"api/v1/characters/{Escape(characterId)}/narrative-life-policy", request, token);
+    public Task<NarrativeMutationResponse> EditNarrativeStateAsync(string characterId, EditNarrativeStateRequest request, CancellationToken token = default) =>
+        SendAsync<NarrativeMutationResponse>(HttpMethod.Put, $"api/v1/characters/{Escape(characterId)}/narrative-state", request, token);
+    public Task<NarrativeMutationResponse> RevertNarrativeStateAsync(string characterId, string overlayId, RevertNarrativeStateRequest request, CancellationToken token = default) =>
+        SendAsync<NarrativeMutationResponse>(HttpMethod.Post, $"api/v1/characters/{Escape(characterId)}/narrative-state/{Escape(overlayId)}/revert", request, token);
+    public Task<MemoryDetailsPageResponse> GetMemoryPageAsync(string characterId, long after = 0, int limit = 40, string? query = null, CancellationToken token = default) =>
+        GetAsync<MemoryDetailsPageResponse>($"api/v1/memories/page?characterId={Escape(characterId)}&after={Math.Max(0, after)}&limit={Math.Clamp(limit, 1, 100)}&query={Escape(query ?? "")}", token);
     public Task UndoAsync(string conversationId, CancellationToken token = default) => SendNoContentAsync(HttpMethod.Post, $"api/v1/conversations/{Escape(conversationId)}/mutations/undo", null, token);
     public Task<ChatMessage> SendListeningSignalAsync(string conversationId, CancellationToken token = default) => SendAsync<ChatMessage>(HttpMethod.Post, $"api/v1/conversations/{Escape(conversationId)}/listening-signals", null, token);
 
@@ -138,6 +170,11 @@ public sealed class PryBackendClient
     public Task<ClientPreferencesResponse> GetPreferencesAsync(CancellationToken token = default) => GetAsync<ClientPreferencesResponse>("api/v1/preferences", token);
     public Task<ClientPreferencesResponse> UpdatePreferencesAsync(UpdateClientPreferencesRequest request, CancellationToken token = default) => SendAsync<ClientPreferencesResponse>(HttpMethod.Patch, "api/v1/preferences", request, token);
     public Task<IReadOnlyList<ModelProfileResponse>> GetModelsAsync(CancellationToken token = default) => GetAsync<IReadOnlyList<ModelProfileResponse>>("api/v1/models", token);
+    public Task<ApiUsageResponse> GetApiUsageAsync(string modelId, CancellationToken token = default) =>
+        GetAsync<ApiUsageResponse>($"api/v1/models/{Escape(modelId)}/api-usage", token);
+    public Task<ApiCallPolicyResponse> SaveApiCallPolicyAsync(string modelId, SaveApiCallPolicyRequest request,
+        CancellationToken token = default) => SendAsync<ApiCallPolicyResponse>(HttpMethod.Put,
+            $"api/v1/models/{Escape(modelId)}/api-call-policy", request, token);
     public Task<ModelScanResponse> ScanModelsAsync(CancellationToken token = default) =>
         SendAsync<ModelScanResponse>(HttpMethod.Post, "api/v1/models/scan", null, token);
     public Task<ModelProfileResponse> UpdateModelTagsAsync(string id, UpdateModelTagsRequest request,

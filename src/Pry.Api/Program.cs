@@ -54,6 +54,9 @@ namespace Pry.Api
                 };
             });
             var dataDirectory = RuntimeDescriptorService.ResolveDataDirectory(builder.Configuration);
+            var replyEngine = new Pry.Api.Narrative.ReplyEngineOptions(builder.Configuration);
+            builder.Services.AddSingleton(replyEngine);
+            builder.Services.AddSingleton<Pry.Api.Narrative.NarrativeHost>();
             // DEF-WRILEASE-ORDER-01 · 契约 §10.2：数据目录的进程级独占写锁是"这个进程能不能写这份库"的唯一凭据。
             // 注册成容器自己的单例（不是注册现成实例：外部实例容器拒绝 Dispose，句柄就会随容器泄漏），
             // 于是提前取锁的一方、RuntimeDescriptorService 那枚宿主服务与退出归还链拿到的是同一份租约。
@@ -92,6 +95,8 @@ namespace Pry.Api
             builder.Services.AddSingleton<ConversationApplicationService>();
             builder.Services.AddSingleton<ConversationReadService>();
             builder.Services.AddSingleton<MemoryApplicationService>();
+            builder.Services.AddSingleton<ModelCallTracker>();
+            builder.Services.AddSingleton<ApiUsageService>();
             builder.Services.AddSingleton<ConversationFolderApplicationService>();
             builder.Services.AddSingleton<MediaAssetStore>();
             builder.Services.AddSingleton<ConfigurationApplicationService>();
@@ -107,16 +112,19 @@ namespace Pry.Api
             // 显式表达反应的接收入口（DEF-P4LEARN-01）：认可第一次有了生产者。它只往学习队列里放，
             // 取走仍然只由上面那个排空通道做——把排空搬进请求里就等于让一次点击能拖慢下一次回复。
             builder.Services.AddSingleton<ExpressionFeedbackService>();
-            builder.Services.AddSingleton(TimeProvider.System);
+            Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(builder.Services, TimeProvider.System);
             builder.Services.AddSingleton<CompanionOperationCoordinator>();
             builder.Services.AddSingleton<ProactivePolicyService>();
             builder.Services.AddSingleton<CompanionActivityService>();
             builder.Services.AddSingleton<IProactiveMessageGenerator, ProactiveMessageGenerator>();
             builder.Services.AddSingleton<ProactiveScheduler>();
+            builder.Services.AddSingleton<Pry.Api.Narrative.NarrativeIntentService>();
             builder.Services.AddSingleton<MemoryEmbeddingService>();
             builder.Services.AddHostedService(sp => sp.GetRequiredService<BackendRuntime>());
             builder.Services.AddHostedService(sp => sp.GetRequiredService<MemoryEmbeddingService>());
-            builder.Services.AddHostedService(sp => sp.GetRequiredService<ProactiveScheduler>());
+            if (!replyEngine.IsNarrator)
+                builder.Services.AddHostedService(sp => sp.GetRequiredService<ProactiveScheduler>());
+            else builder.Services.AddHostedService(sp => sp.GetRequiredService<Pry.Api.Narrative.NarrativeIntentService>());
             builder.Services.AddHostedService<MediaCleanupService>();
             builder.Services.AddHostedService<ProtocolEventCleanupService>();
             builder.Services.AddHostedService<RuntimeDescriptorService>();
@@ -156,6 +164,9 @@ namespace Pry.Api
             {
                 writeLease.Acquire(descriptorPresent, descriptorProcessAlive);
                 await app.Services.GetRequiredService<MemoryDatabase>().InitializeAsync(token);
+                await app.Services.GetRequiredService<MemoryDatabase>().RecoverApiCallsAsync(
+                    app.Services.GetRequiredService<TimeProvider>().GetUtcNow(), token);
+                await app.Services.GetRequiredService<Pry.Api.Narrative.NarrativeHost>().InitializeAsync(token);
                 // 上个进程遗留的未投递计划只清账、绝不重放：重启后不会重复发出旧消息。
                 var swept = await Pry.Core.Runtime.ConversationRuntime.RecoverStalePlansAsync(
                     new Pry.Api.Runtime.DatabaseRuntimeStore(app.Services.GetRequiredService<MemoryDatabase>()), token);

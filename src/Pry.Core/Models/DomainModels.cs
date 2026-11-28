@@ -128,7 +128,13 @@ public enum InterruptKind { Backchannel, SoftInterrupt, HardInterrupt }
 public enum TurnState { Idle, UserPending, ModelThinking, AgentPending, AgentSending }
 
 public sealed record ChatRequestOptions(bool StructuredReplyPlan = false, int? MaxOutputTokens = null,
-    bool? EnableThinking = null);
+    bool? EnableThinking = null, bool StructuredNarrative = false)
+{
+    /// <summary>Reports validated provider token counts once; absent usage is unknown, not zero.</summary>
+    [JsonIgnore] public Action<ChatUsageReport>? UsageObserver { get; init; }
+    /// <summary>Host-selected narrative wire protocol; unrelated to SQLite or persisted document versions.</summary>
+    public int NarrativeProposalVersion { get; init; } = 1;
+}
 
 public sealed record MemoryEmbeddingSource(long Id, string Summary, string Tags)
 {

@@ -31,9 +31,16 @@ internal sealed class PryMessengerMemoryWindow : UserControl
     private readonly Button _save;
     private MemoryRecord? _selected;
     private MemoryDetailsResponse? _selectedOrphan;
+    private readonly bool _narrator;
+    private readonly TextBlock _provenance = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button _next = new() { Content = "下一页（40 条）", IsEnabled = false };
+    private long? _cursor;
+    private int _loadVersion;
 
-    public PryMessengerMemoryWindow(PryBackendClient api, CharacterSummaryResponse character)
+    public PryMessengerMemoryWindow(PryBackendClient api, CharacterSummaryResponse character) : this(api, character, false) { }
+    public PryMessengerMemoryWindow(PryBackendClient api, CharacterSummaryResponse character, bool narrator)
     {
+        _narrator = narrator;
         _api = api; _character = character; Background = Pry.App.Services.PryVisualTheme.Get("Canvas");
         var add = Button("新建", NewRecord); _save = Button("保存", SaveAsync, true); var remove = Button("删除", DeleteAsync);
         _keep = Button("确认保留", KeepAsync, true);
@@ -42,7 +49,7 @@ internal sealed class PryMessengerMemoryWindow : UserControl
         _orphaned.SelectionChanged += (_, _) => SelectOrphan(_orphaned.SelectedItem as ListBoxItem);
         var fields = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 800, Children =
         {
-            PryUi.Heading("记忆详情"), PryUi.Field("类型", _kind),
+            PryUi.Heading("记忆详情"), _provenance, PryUi.Field("类型", _kind),
             PryUi.Field("内容", _summary), PryUi.Field("标签", _tags), PryUi.Field("重要程度", _importance)
         }};
         remove.Classes.Add("danger");
@@ -67,7 +74,20 @@ internal sealed class PryMessengerMemoryWindow : UserControl
         {
             column, new Border { BorderBrush = Pry.App.Services.PryVisualTheme.Get("Border"), BorderThickness = new Thickness(1,0,0,0), Child = detail }
         } };
-        Grid.SetColumn(root.Children[1], 1); Content = root;
+        Grid.SetColumn(root.Children[1], 1);
+        if (narrator)
+        {
+            var semantic = Button("语义搜索（可能使用远端向量）", SemanticSearchAsync);
+            var first = Button("读取第一页", () => ReloadAsync(_search.Text));
+            _next.Click += async (_, _) => await ReloadPageAsync(_search.Text, _cursor ?? 0);
+            column.RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,2*,Auto,*");
+            column.Children.Insert(2, PryUi.Hint("用户事实 · 关键词浏览只读数据库，每页最多 40 条"));
+            column.Children.Insert(3, new WrapPanel { Children = { first, _next, semantic } });
+            for (var i = 0; i < column.Children.Count; i++) Grid.SetRow(column.Children[i], i);
+            Content = new TabControl { ItemsSource = new[] { new TabItem { Header = "用户事实", Content = root },
+                new TabItem { Header = "角色资料与约定", Content = new NarrativeCognitionPanel(api, character.Id) } } };
+        }
+        else Content = root;
         SetEditable(false);
         AttachedToVisualTree += async (_, _) => await ReloadAsync();
     }
@@ -91,6 +111,7 @@ internal sealed class PryMessengerMemoryWindow : UserControl
 
     private async Task ReloadAsync(string? query = null)
     {
+        if (_narrator) { await ReloadPageAsync(query); return; }
         try
         {
             var records = await _api.GetMemoriesAsync(_character.Id, query);
@@ -107,21 +128,63 @@ internal sealed class PryMessengerMemoryWindow : UserControl
         catch (Exception ex) { _status.Text = $"读取失败：{ex.Message}"; }
     }
 
+    private async Task ReloadPageAsync(string? query, long after = 0)
+    {
+        var version = ++_loadVersion; _next.IsEnabled = false;
+        try
+        {
+            var page = await _api.GetMemoryPageAsync(_character.Id, after, 40, query);
+            if (version != _loadVersion) return;
+            if (page.Items.Any(x => x.CharacterId != _character.Id)) throw new InvalidDataException("记忆回执包含其他角色的资料。");
+            _cursor = page.NextCursor;
+            _inUse.ItemsSource = page.Items.Where(x => x.Status != "orphaned").Select(x => Row(x.Content,
+                $"{x.Kind} · {NarrativeContinuityText.Origin(x.Origin)} · {NarrativeContinuityText.Status(x.Status)}", x)).ToArray();
+            _orphaned.ItemsSource = page.Items.Where(x => x.Status == "orphaned").Select(OrphanItem).ToArray();
+            _next.IsEnabled = _cursor is not null;
+            _status.Text = $"本页 {page.Items.Count} 条用户事实；" + (_cursor is not null ? "还有下一页。" : "已到末页。");
+        }
+        catch (Exception ex) { if (version == _loadVersion) _status.Text = NoticeContentFactory.StatusText(ex); }
+    }
+
+    private async Task SemanticSearchAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_search.Text)) { _status.Text = "请先输入语义搜索词。"; return; }
+        var version = ++_loadVersion;
+        try
+        {
+            var records = await _api.GetMemoriesAsync(_character.Id, _search.Text);
+            if (version != _loadVersion) return;
+            _inUse.ItemsSource = records.Select(Item).ToArray(); _orphaned.ItemsSource = Array.Empty<ListBoxItem>();
+            _next.IsEnabled = false; _status.Text = $"语义搜索 {records.Count} 条结果；此搜索可能调用远端向量。读取第一页可返回带来源的本地资料。";
+        }
+        catch (Exception ex) { if (version == _loadVersion) _status.Text = NoticeContentFactory.StatusText(ex); }
+    }
+
     private void NewRecord()
     {
         _selected = null; _selectedOrphan = null;
         _inUse.SelectedItem = null; _orphaned.SelectedItem = null;
         _kind.Text = "fact"; _summary.Text = ""; _tags.Text = ""; _importance.Value = 0.5;
+        _provenance.Text = "手动新建的用户事实";
         SetEditable(true); _keep.IsEnabled = false; _save.IsEnabled = true; _summary.Focus();
     }
 
     private void SelectInUse(ListBoxItem? item)
     {
+        if (item?.Tag is MemoryDetailsResponse detail)
+        {
+            _orphaned.SelectedItem = null; _selectedOrphan = null;
+            _selected = new MemoryRecord(detail.Id, detail.CharacterId, detail.Kind, detail.Content, detail.Tags, detail.Importance, null, DateTimeOffset.UnixEpoch);
+            _kind.Text = detail.Kind; _summary.Text = detail.Content; _tags.Text = detail.Tags; _importance.Value = detail.Importance;
+            ShowProvenance(detail); SetEditable(detail.Status == "active"); _keep.IsEnabled = false; _save.IsEnabled = detail.Status == "active";
+            return;
+        }
         if (item?.Tag is not MemoryRecord record) return;
         _orphaned.SelectedItem = null;
         _selected = record; _selectedOrphan = null;
         _kind.Text = record.Kind; _summary.Text = record.Summary; _tags.Text = record.Tags; _importance.Value = record.Importance;
         SetEditable(true); _keep.IsEnabled = false; _save.IsEnabled = true;
+        _provenance.Text = _narrator ? "语义搜索结果；返回关键词浏览可查看详细来源。" : "";
     }
 
     private void SelectOrphan(ListBoxItem? item)
@@ -130,9 +193,17 @@ internal sealed class PryMessengerMemoryWindow : UserControl
         _inUse.SelectedItem = null;
         _selected = null; _selectedOrphan = detail;
         // 孤立的记忆没有可编辑的正文来源，只承认它或删掉它；把编辑框锁住，避免"改内容"被当成第二条恢复通道。
-        _kind.Text = detail.Kind; _summary.Text = detail.Content; _tags.Text = ""; _importance.Value = detail.Importance;
+        _kind.Text = detail.Kind; _summary.Text = detail.Content; _tags.Text = detail.Tags; _importance.Value = detail.Importance;
+        ShowProvenance(detail);
         SetEditable(false); _keep.IsEnabled = true; _save.IsEnabled = false;
         _status.Text = "这条事实的依据已被删掉，确认保留会重新启用它，但不重建依据。";
+    }
+
+    private void ShowProvenance(MemoryDetailsResponse detail)
+    {
+        _provenance.Text = $"用户事实 · {NarrativeContinuityText.Origin(detail.Origin)} · {NarrativeContinuityText.Status(detail.Status)} · 版本 {detail.Revision}" +
+            (detail.Status == "orphaned" ? "\n依据已删除；确认保留不会恢复已删证据。" :
+            string.Join("", detail.Evidence.Take(40).Select(x => $"\n依据：会话 {x.ConversationId} · 消息 #{x.MessageId} · {x.Excerpt}")));
     }
 
     private void SetEditable(bool value) { foreach (var c in new Control[] { _kind, _summary, _tags, _importance }) c.IsEnabled = value; }

@@ -11,7 +11,8 @@ namespace Pry.Api.Services;
 /// 排空归 <see cref="ExpressionDrainService"/>，一次点击把慢仓储搬到自己的请求上，
 /// 就等于让表态这条后台通道重新变成会拖慢界面的那条。
 /// </summary>
-public sealed class ExpressionFeedbackService(CharacterIntelligenceGateway gateway, BackendRuntime runtime)
+public sealed class ExpressionFeedbackService(CharacterIntelligenceGateway gateway, BackendRuntime runtime,
+    Pry.Core.Memory.MemoryDatabase? database = null, Pry.Api.Narrative.ReplyEngineOptions? engine = null)
 {
     public async Task<ExpressionFeedbackResponse> ReactAsync(string conversationId, long messageId,
         ExpressionFeedbackRequest request, CancellationToken token)
@@ -21,6 +22,14 @@ public sealed class ExpressionFeedbackService(CharacterIntelligenceGateway gatew
             throw new ExpressionFeedbackRejectedException(ExpressionFeedbackErrorCodes.Disabled,
                 "高级开关没有打开，这次点击不会被当作一次表态。");
 
+        if (engine?.IsNarrator == true)
+        {
+            var result = await database!.SetNarrativeFeedbackAsync(conversationId, messageId, request, token);
+            if (result.Outcome == "conflict") throw new InteractionRejectedException("feedback_changed", "反馈状态已变化，请重新读取。");
+            if (result.Outcome is "invalid" or "not_found" or "ineligible")
+                throw new ExpressionFeedbackRejectedException(ExpressionFeedbackErrorCodes.NotAttributable, "无法将这次反馈归于有效投递，请重新读取状态。");
+            return new(messageId, result.Reason == "suppressed" ? ExpressionFeedbackOutcomes.NothingToLearn : ExpressionFeedbackOutcomes.Recorded);
+        }
         var outcome = await gateway.ReportExplicitFeedbackAsync(conversationId, messageId, request.Approved, token);
         return outcome switch
         {
@@ -43,4 +52,13 @@ public sealed class ExpressionFeedbackService(CharacterIntelligenceGateway gatew
                 "后台学习队列此刻是满的，这次点击没有被记下。稍后可以再点一次。")
         };
     }
+
+    public Task<NarrativeFeedbackStateResponse> ReadAsync(string conversationId, long messageId, CancellationToken token)
+        => engine?.IsNarrator == true ? database!.GetNarrativeFeedbackAsync(conversationId, messageId, token)
+            : Task.FromResult(new NarrativeFeedbackStateResponse(messageId, false, "narrator_required", "none", 0, 0));
+
+    public Task<NarrativeMutationResponse> RevokeAsync(string conversationId, long messageId,
+        RevokeNarrativeFeedbackRequest request, CancellationToken token)
+        => engine?.IsNarrator == true ? database!.RevokeNarrativeFeedbackAsync(conversationId, messageId, request, token)
+            : Task.FromResult(new NarrativeMutationResponse("ineligible", "narrator_required", 0, null));
 }

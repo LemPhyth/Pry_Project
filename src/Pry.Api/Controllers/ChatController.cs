@@ -51,6 +51,18 @@ public sealed class ChatController(ConversationSessionService sessions, BackendR
         ExpressionFeedbackRequest request, CancellationToken token) =>
         feedback.ReactAsync(id, messageId, request, token);
 
+    [HttpGet("conversations/{id}/messages/{messageId:long}/expression-feedback")]
+    public Task<NarrativeFeedbackStateResponse> ReadFeedback(string id, long messageId, CancellationToken token)
+        => feedback.ReadAsync(id, messageId, token);
+
+    [HttpDelete("conversations/{id}/messages/{messageId:long}/expression-feedback")]
+    public async Task<ActionResult<NarrativeMutationResponse>> RevokeFeedback(string id, long messageId,
+        [FromBody] RevokeNarrativeFeedbackRequest request, CancellationToken token)
+    {
+        var result = await feedback.RevokeAsync(id, messageId, request, token);
+        return result.Outcome == "conflict" ? Conflict(result) : result.Outcome is "invalid" or "ineligible" ? BadRequest(result) : Ok(result);
+    }
+
     [HttpPost("conversations/{id}/mutations/undo")]
     public async Task<IActionResult> Undo(string id, CancellationToken token)
     {

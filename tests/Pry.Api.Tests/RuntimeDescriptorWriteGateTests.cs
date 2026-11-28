@@ -28,6 +28,39 @@ namespace Pry.Api.Tests;
 public sealed class RuntimeDescriptorWriteGateTests
 {
     [Fact]
+    public async Task Valid_long_data_directory_starts_and_still_excludes_a_second_writer()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"pry-long-{Guid.NewGuid():N}");
+        var directory = root;
+        while (directory.Length <= 150) directory = Path.Combine(directory, "nested-data-directory");
+        Assert.True(directory.Length > 128);
+        try
+        {
+            await using (var first = await StartAsync(directory))
+            {
+                var bytes = await File.ReadAllBytesAsync(Path.Combine(directory, PryProtocol.RuntimeDescriptorFileName),
+                    TestContext.Current.CancellationToken);
+                await Assert.ThrowsAsync<DataDirectoryWriteLockedException>(async () =>
+                {
+                    await using var second = await BackendApplication.BuildAsync(
+                        configure: builder => Configure(builder, directory), token: TestContext.Current.CancellationToken);
+                });
+                Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(directory, PryProtocol.RuntimeDescriptorFileName),
+                    TestContext.Current.CancellationToken));
+                await first.StopAsync(TestContext.Current.CancellationToken);
+            }
+            await using var successor = await StartAsync(directory);
+            Assert.NotNull(await ReadDescriptorAsync(directory));
+            await successor.StopAsync(TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            SqliteTestPools.Clear(Path.Combine(directory, "memory.db"));
+            Cleanup(root);
+        }
+    }
+
+    [Fact]
     public async Task Second_host_on_the_same_directory_refuses_startup_without_touching_the_first_descriptor()
     {
         var directory = NewDirectory();

@@ -31,7 +31,7 @@ public sealed class ExpressionFeedbackSurfaceTests
     public void The_two_reaction_items_only_exist_behind_the_advanced_switch()
     {
         var window = Read("src", "Pry.App", "PryMessengerWindow.axaml.cs");
-        var guard = "if (!scripted && _preferences?.ExplicitExpressionFeedback == true)";
+        var guard = "if (!isUser && !scripted && _preferences?.ExplicitExpressionFeedback == true)";
         Assert.Equal(1, Occurrences(window, guard));
         // 加两项的代码必须排在开关判定之后：先加再判等于默认就露出来。
         var guardedAt = window.IndexOf(guard, StringComparison.Ordinal);
@@ -43,6 +43,11 @@ public sealed class ExpressionFeedbackSurfaceTests
         Assert.Equal(1, Occurrences(window, $"\"{RejectedLabel}\", false"));
         // 失败只能走呈现层组织的措辞，异常原文不许进界面（UI-027 立项要消灭的形状）。
         Assert.Equal(1, Occurrences(window, "ShowNoticeAsync(\"这条反应没有收下\", ex)"));
+        // REL-02: viewing/revoking Narrator feedback is separate from granting new feedback.
+        // User messages never get this entry; new mutations are tested against actual GET eligibility
+        // and the existing toggle in NarrativeFeedbackActionsTests (not inferred from Source).
+        Assert.Contains("if (!isUser && _replyEngine == \"narrator\")", window, StringComparison.Ordinal);
+        Assert.Contains("new NarrativeFeedbackPanel(_feedback, message.ConversationId, message.Id,", window, StringComparison.Ordinal);
     }
 
     /// <summary>§2.6：开关是真的设置项，走那条既有通路，而且默认关着——作者要的是"慢慢打磨"是默认路径。</summary>
@@ -117,9 +122,16 @@ public sealed class ExpressionFeedbackSurfaceTests
         var controller = Read("src", "Pry.Api", "Controllers", "ChatController.cs");
         var client = Read("src", "Pry.Client", "PryBackendClient.cs");
         const string suffix = "}/expression-feedback";
-        // 两处各自恰好一次：改掉任何一边，界面点下去就是 404，而 Api 侧的判据只会红在别人的轮次里。
-        Assert.Equal(1, Occurrences(controller, suffix));
-        Assert.Equal(1, Occurrences(client, suffix));
+        // Legacy POST remains. REL-02 adds GET/versioned POST/DELETE at the same resource.
+        // NarrativeContinuityClientTests validates the actual verbs, escaped routes and JSON fields;
+        // exact source occurrence counts no longer express wire compatibility.
+        var routes = typeof(Pry.Api.Controllers.ChatController).GetMethods()
+            .SelectMany(method => method.GetCustomAttributes(false)
+                .OfType<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>())
+            .Where(attribute => attribute.Template?.EndsWith(suffix, StringComparison.Ordinal) == true)
+            .SelectMany(attribute => attribute.HttpMethods).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["DELETE", "GET", "POST"], routes);
+        Assert.Contains(suffix, client, StringComparison.Ordinal);
 
         // 回执只有"哪一条 + 收到没有"。把置信度、次数、档位塞进对外契约是这一刀最容易被顺手做坏的地方：
         // 消息行 id 是客户端本来就持有的那一个，不是新露出来的一格刻度。
@@ -129,9 +141,12 @@ public sealed class ExpressionFeedbackSurfaceTests
             .Select(property => property.Name).OrderBy(x => x, StringComparer.Ordinal).ToArray());
         Assert.DoesNotContain(response, property => ScalesVocabulary.Any(word =>
             property.Name.Contains(word, StringComparison.Ordinal)));
-        var request = Assert.Single(typeof(ExpressionFeedbackRequest).GetProperties());
-        Assert.Equal("Approved", request.Name);
-        Assert.Equal(typeof(bool), request.PropertyType);
+        var request = typeof(ExpressionFeedbackRequest).GetProperties();
+        Assert.Equal(["Approved", "ExpectedRevision", "IdempotencyKey"], request.Select(x => x.Name).OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        Assert.Equal(typeof(bool), request.Single(x => x.Name == "Approved").PropertyType);
+        Assert.Equal(typeof(long?), request.Single(x => x.Name == "ExpectedRevision").PropertyType);
+        var legacy = new ExpressionFeedbackRequest(true);
+        Assert.Null(legacy.ExpectedRevision); Assert.Null(legacy.IdempotencyKey);
     }
 
     /// <summary>

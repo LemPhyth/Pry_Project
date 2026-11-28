@@ -5,15 +5,17 @@ using Pry.Core.Models;
 
 namespace Pry.Core.Memory;
 
-public sealed partial class MemoryDatabase(string databasePath, ILogger? logger = null) : Pry.Core.Abstractions.IMemoryRetriever
+public sealed partial class MemoryDatabase(string databasePath, ILogger? logger = null, bool pooling = true) : Pry.Core.Abstractions.IMemoryRetriever
 {
-    public SqliteMemoryRepository LongTerm { get; } = new(databasePath);
-    private readonly string _connectionString = new SqliteConnectionStringBuilder
+    public SqliteMemoryRepository LongTerm { get; } = new(databasePath, pooling);
+    private readonly string _connectionString = MemoryConnectionString(databasePath, pooling);
+    private static string MemoryConnectionString(string path, bool usePooling)
     {
-        DataSource = databasePath,
-        Mode = SqliteOpenMode.ReadWriteCreate,
-        Cache = SqliteCacheMode.Shared
-    }.ToString();
+        var builder = new SqliteConnectionStringBuilder
+            { DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, Cache = SqliteCacheMode.Shared };
+        if (!usePooling) builder.Pooling = false;
+        return builder.ToString();
+    }
 
     /// <summary>宿主注入的日志器（PLAT-006）。Core 只提供注入口，不决定日志去哪里；
     /// 默认 <see cref="NullLogger"/>，所以未接线的调用方——包括全部现存测试——行为不变。</summary>
@@ -28,6 +30,21 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
         // 未知高版本保护必须在**任何写入之前**（HDS-001 E 条 / v4 §9.3 / AUD-05）：
         // 下面第一批语句里的 `PRAGMA journal_mode=WAL` 就是写——高版本库绝不能先被改了口径再报错。
         EnsureWritableSchemaVersion(versionBefore, "初始化");
+        // Component versions must also be checked before the platform baseline writes.
+        await using (var component = connection.CreateCommand())
+        {
+            component.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='memory_schema'";
+            if (Convert.ToInt64(await component.ExecuteScalarAsync(cancellationToken)) != 0)
+            {
+                component.CommandText = "SELECT MAX(version) FROM memory_schema";
+                var value = await component.ExecuteScalarAsync(cancellationToken);
+                if (value is not null and not DBNull)
+                {
+                    var version = Convert.ToInt32(value);
+                    if (version is < 1 or > 2) throw new MemoryComponentSchemaRejectedException(version);
+                }
+            }
+        }
         // PRAGMA 留在事务外：journal_mode 不允许在事务内切换，它也不是迁移步骤，只是连接形态设置。
         await using var pragma = connection.CreateCommand();
         pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;";
@@ -79,6 +96,10 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
                       name TEXT NOT NULL,
                       created_at TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS conversation_deletion_fence(
+                      conversation_id TEXT PRIMARY KEY,
+                      deleted_at TEXT NOT NULL
+                    );
                     CREATE INDEX IF NOT EXISTS ix_conversations_updated ON conversations(updated_at DESC);
                     CREATE TABLE IF NOT EXISTS interaction_commands(
                       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -99,7 +120,10 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
                     SELECT m.conversation_id,
                       COALESCE(NULLIF((SELECT u.content FROM messages u WHERE u.conversation_id=m.conversation_id AND u.role='user' AND u.content<>'' ORDER BY u.id LIMIT 1),''),'旧对话'),
                       MIN(m.created_at),MAX(m.created_at)
-                    FROM messages m GROUP BY m.conversation_id;
+                    FROM messages m
+                    WHERE NOT EXISTS(SELECT 1 FROM conversation_deletion_fence d
+                                     WHERE d.conversation_id=m.conversation_id)
+                    GROUP BY m.conversation_id;
                     CREATE TABLE IF NOT EXISTS memories(
                       id INTEGER PRIMARY KEY AUTOINCREMENT,
                       character_id TEXT NOT NULL,
@@ -170,6 +194,9 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
                 migrate.CommandText = "INSERT INTO memory_fts(memory_fts) VALUES('rebuild'); UPDATE schema_info SET version=2;";
                 await migrate.ExecuteNonQueryAsync(token);
             }),
+        // Privacy triggers reference the event journal while memory rows are repaired.
+        new(SchemaVersion, "repair.protocol-events", "协议事件账本整备", SchemaMigrationMode.IdempotentRepair,
+            static async (context, token) => await InitializeProtocolEventsAsync(context.Connection, token, context.Transaction)),
         new(SchemaVersion, "repair.long-term-memory", "长期记忆仓储整备",
             SchemaMigrationMode.IdempotentRepairOwnsConnection,
             (context, token) => LongTerm.InitializeAsync(token)),
@@ -179,10 +206,12 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
             static async (context, token) => await InitializeReadStateAsync(context.Connection, token, context.Transaction)),
         new(SchemaVersion, "repair.runtime-state", "对话 Runtime 整备", SchemaMigrationMode.IdempotentRepair,
             static async (context, token) => await InitializeRuntimeStateAsync(context.Connection, token, context.Transaction)),
-        new(SchemaVersion, "repair.protocol-events", "协议事件账本整备", SchemaMigrationMode.IdempotentRepair,
-            static async (context, token) => await InitializeProtocolEventsAsync(context.Connection, token, context.Transaction)),
         new(SchemaVersion, "repair.intelligence", "学习状态表整备", SchemaMigrationMode.IdempotentRepair,
             static async (context, token) => await InitializeIntelligenceAsync(context.Connection, token, context.Transaction)),
+        new(SchemaVersion, "repair.api-calls", "API调用许可与用量账", SchemaMigrationMode.IdempotentRepair,
+            static async (context, token) => await InitializeApiCallsAsync(context.Connection, token, context.Transaction)),
+        new(SchemaVersion, "repair.narrative-continuity", "叙事分类、变化与生活来源", SchemaMigrationMode.IdempotentRepair,
+            static async (context, token) => await InitializeContinuityAsync(context.Connection, token, context.Transaction)),
         new(SchemaVersion, "align.schema-version", "登记版本对齐", SchemaMigrationMode.VersionAlign,
             static async (context, token) =>
                 await SetSchemaVersionAsync(context.Connection, SchemaVersion, token, context.Transaction)),
@@ -205,7 +234,9 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
     /// v9→v10 是 DEF-P3STATE-01 追加的学习状态五张表（character_state、behavior_pattern 及其守卫子表、
     /// expression_pattern 及其两张守卫子表、behavior_experience）：只追加钩子，不改写他人那几片的次序。
     /// </summary>
-    public const int SchemaVersion = 10;
+    // PRY-02: version 11 persists deleted conversation identities. Older binaries
+    // must not silently reopen this database and bypass the deletion fence.
+    public const int SchemaVersion = 14;
 
     public async Task<long> AddMessageAsync(string conversationId, ChatRole role, string content,
         string? imagePath, CancellationToken cancellationToken = default, string? stickerId = null,
@@ -213,6 +244,7 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await ThrowIfConversationDeletedAsync(connection, transaction, conversationId, cancellationToken);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "INSERT INTO messages(conversation_id, role, content, image_path, sticker_id, source, created_at) VALUES($c,$r,$t,$i,$s,$source,$at); SELECT last_insert_rowid();";
@@ -375,13 +407,16 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO conversations(id,title,character_id,created_at,updated_at) VALUES($id,'新对话',$character,$at,$at)
+            INSERT INTO conversations(id,title,character_id,created_at,updated_at)
+            SELECT $id,'新对话',$character,$at,$at
+            WHERE NOT EXISTS(SELECT 1 FROM conversation_deletion_fence WHERE conversation_id=$id)
             ON CONFLICT(id) DO UPDATE SET character_id=COALESCE(conversations.character_id,excluded.character_id)
             """;
         command.Parameters.AddWithValue("$id", conversationId);
         command.Parameters.AddWithValue("$character", (object?)characterId ?? DBNull.Value);
         command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+            throw new ConversationDeletedException(conversationId);
     }
 
     public async Task<IReadOnlyList<ConversationRoom>> ListConversationsAsync(int count = 100,
@@ -547,6 +582,19 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
         bool forgetExclusiveMemories = false)
     {
         await using var connection = await OpenAsync(cancellationToken); await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using (var fence = connection.CreateCommand())
+        {
+            fence.Transaction = transaction;
+            fence.CommandText = """
+                INSERT OR IGNORE INTO conversation_deletion_fence(conversation_id,deleted_at) VALUES($c,$at);
+                INSERT INTO conversation_runtime(conversation_id,epoch) VALUES($c,1)
+                  ON CONFLICT(conversation_id) DO UPDATE SET epoch=epoch+1;
+                """;
+            fence.Parameters.AddWithValue("$c", conversationId);
+            fence.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+            await fence.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await ClearNarrativeForConversationAsync(connection, transaction, conversationId, cancellationToken);
         // D4: dropping a conversation drops its records, not the facts it taught (MEM-006).
         // The opt-in cascade (N8) additionally retracts facts this conversation alone taught, via D1.
         await SqliteMemoryRepository.DetachMemoriesForDeletedMessagesAsync(connection, transaction,
@@ -665,6 +713,7 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await ThrowIfConversationDeletedAsync(connection, transaction, conversationId, cancellationToken);
         await using var plan = connection.CreateCommand();
         plan.Transaction = transaction;
         plan.CommandText = "INSERT INTO reply_plans(conversation_id, created_at) VALUES($c,$at); SELECT last_insert_rowid();";
@@ -698,7 +747,13 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
         await using (var update = connection.CreateCommand())
         {
             update.Transaction = transaction;
-            update.CommandText = "UPDATE planned_messages SET state='delivered', delivered_at=$at WHERE reply_plan_id=$p AND sequence=$s AND state='pending'";
+            update.CommandText = """
+                UPDATE planned_messages SET state='delivered', delivered_at=$at
+                WHERE reply_plan_id=$p AND sequence=$s AND state='pending'
+                  AND EXISTS(SELECT 1 FROM reply_plans p JOIN conversations c ON c.id=p.conversation_id
+                             WHERE p.id=$p AND NOT EXISTS(SELECT 1 FROM conversation_deletion_fence d
+                                                       WHERE d.conversation_id=p.conversation_id))
+                """;
             update.Parameters.AddWithValue("$at", deliveredAt.ToString("O")); update.Parameters.AddWithValue("$p", planId); update.Parameters.AddWithValue("$s", message.Sequence);
             if (await update.ExecuteNonQueryAsync(cancellationToken) != 1) throw new InvalidOperationException("计划消息状态不允许送达。");
         }
@@ -801,6 +856,7 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
                    m.updated_at,m.last_used_at,e.dimensions,e.vector
             FROM memories m JOIN memory_embeddings e ON e.memory_id=m.id
             WHERE m.character_id=$character AND e.model_id=$model
+              AND e.content_fingerprint=(m.summary || char(10) || m.tags)
             """;
         command.Parameters.AddWithValue("$character", characterId);
         command.Parameters.AddWithValue("$model", modelId);
@@ -889,6 +945,7 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
             await using var reader = await select.ExecuteReaderAsync(cancellationToken); while (await reader.ReadAsync(cancellationToken)) messages.Add(ReadChatMessage(reader, conversationId));
         }
         if (messages.Count == 0) return null;
+        await ClearNarrativeForConversationAsync(connection, transaction, conversationId, cancellationToken);
         var detached = await SqliteMemoryRepository.DetachMemoriesForDeletedMessagesAsync(connection, transaction,
             conversationId, includeFollowing ? DoomedMessages.FromMessage : DoomedMessages.SingleMessage,
             messageId, false, cancellationToken);
@@ -921,6 +978,8 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await ThrowIfConversationDeletedAsync(connection, transaction, snapshot.ConversationId, cancellationToken);
+        await ClearNarrativeForConversationAsync(connection, transaction, snapshot.ConversationId, cancellationToken);
         // Messages that arrived after the snapshot are discarded by this undo, so they detach like any other
         // deleted record before the history itself goes back.
         await SqliteMemoryRepository.DetachMemoriesForDeletedMessagesAsync(connection, transaction,
@@ -1031,4 +1090,54 @@ public sealed partial class MemoryDatabase(string databasePath, ILogger? logger 
         var value = string.IsNullOrWhiteSpace(content) ? "新对话" : content.Trim().Replace('\r', ' ').Replace('\n', ' ');
         return value.Length <= 24 ? value : value[..24] + "…";
     }
+
+    private static async Task ThrowIfConversationDeletedAsync(SqliteConnection connection,
+        SqliteTransaction transaction, string conversationId, CancellationToken token)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM conversation_deletion_fence WHERE conversation_id=$c)";
+        command.Parameters.AddWithValue("$c", conversationId);
+        if (Convert.ToInt64(await command.ExecuteScalarAsync(token)) != 0)
+            throw new ConversationDeletedException(conversationId);
+    }
+
+    // Narrative tables are optional. Redact conservatively on record deletion so
+    // an old prose/intent copy cannot reintroduce removed user text. Instance
+    // identity, story version and processed-input watermark are never rewound.
+    private static async Task ClearNarrativeForConversationAsync(SqliteConnection connection,
+        SqliteTransaction transaction, string conversationId, CancellationToken token)
+    {
+        await using var probe = connection.CreateCommand();
+        probe.Transaction = transaction;
+        probe.CommandText = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='narrative_entries')";
+        if (Convert.ToInt64(await probe.ExecuteScalarAsync(token)) == 0) return;
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO narrative_conversation_deletion_epoch(conversation_id,deletion_epoch,invalidated_at_utc)
+            VALUES($c,1,$at) ON CONFLICT(conversation_id) DO UPDATE SET
+              deletion_epoch=deletion_epoch+1,invalidated_at_utc=excluded.invalidated_at_utc;
+            UPDATE character_instance SET last_commit_id=NULL
+              WHERE last_commit_id IN (SELECT commit_id FROM narrative_entries WHERE conversation_id=$c);
+            INSERT OR IGNORE INTO narrative_invalidations
+              SELECT commit_id,'conversation_projection_cleared',$at FROM narrative_entries WHERE conversation_id=$c;
+            DELETE FROM narrative_outbox WHERE conversation_id=$c;
+            DELETE FROM narrative_intents WHERE source_commit_id IN
+              (SELECT commit_id FROM narrative_entries WHERE conversation_id=$c);
+            DELETE FROM narrative_input_receipts WHERE commit_id IN
+              (SELECT commit_id FROM narrative_entries WHERE conversation_id=$c);
+            DELETE FROM narrative_entries WHERE conversation_id=$c;
+            """;
+        command.Parameters.AddWithValue("$c", conversationId);
+        command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O"));
+        await command.ExecuteNonQueryAsync(token);
+    }
+}
+
+/// <summary>A removed conversation identity cannot be recreated by a late writer.</summary>
+public sealed class ConversationDeletedException(string conversationId)
+    : InvalidOperationException("会话已删除；迟到写入已拒绝。")
+{
+    public string ConversationId { get; } = conversationId;
 }

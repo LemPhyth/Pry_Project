@@ -22,6 +22,13 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
         IReadOnlyList<string>? imagePaths, ChatRequestOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        if (options?.StructuredNarrative == true && options.NarrativeProposalVersion is not (1 or 2))
+            throw new ArgumentOutOfRangeException(nameof(options), "Unsupported narrative proposal version.");
+        var localLlama = profile.Provider == "local-llama";
+        var deepSeek = !localLlama && Uri.TryCreate(profile.BaseUrl, UriKind.Absolute, out var endpoint)
+            && endpoint.Scheme == Uri.UriSchemeHttps
+            && string.Equals(endpoint.Host, "api.deepseek.com", StringComparison.OrdinalIgnoreCase);
+        var thinking = options?.EnableThinking ?? profile.EnableThinking;
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{profile.BaseUrl.TrimEnd('/')}/chat/completions");
         if (!string.IsNullOrWhiteSpace(profile.ApiKey)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", profile.ApiKey);
         var payloadMessages = new List<object> { new { role = "system", content = systemPrompt } };
@@ -48,19 +55,28 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
             ["messages"] = payloadMessages,
             ["stream"] = true,
             ["temperature"] = profile.Temperature,
-            ["max_tokens"] = options?.MaxOutputTokens is { } maximum
-                ? Math.Clamp(maximum, 1, Math.Max(1, profile.MaxOutputTokens)) : profile.MaxOutputTokens,
-            ["chat_template_kwargs"] = new { enable_thinking = options?.EnableThinking ?? profile.EnableThinking }
+            ["max_tokens"] = Math.Clamp(options?.MaxOutputTokens ?? profile.MaxOutputTokens,
+                1, Math.Max(1, profile.MaxOutputTokens))
         };
         if (profile.TopP is { } topP) payload["top_p"] = topP;
-        if (profile.TopK is { } topK) payload["top_k"] = topK;
-        if (profile.MinP is { } minP) payload["min_p"] = minP;
-        if (profile.PresencePenalty is { } presencePenalty) payload["presence_penalty"] = presencePenalty;
-        if (profile.RepetitionPenalty is { } repetitionPenalty) payload["repetition_penalty"] = repetitionPenalty;
+        if (localLlama)
+        {
+            payload["chat_template_kwargs"] = new { enable_thinking = thinking };
+            if (profile.TopK is { } topK) payload["top_k"] = topK;
+            if (profile.MinP is { } minP) payload["min_p"] = minP;
+            if (profile.RepetitionPenalty is { } repetitionPenalty) payload["repetition_penalty"] = repetitionPenalty;
+        }
+        if (!deepSeek && profile.PresencePenalty is { } presencePenalty) payload["presence_penalty"] = presencePenalty;
+        if (deepSeek) payload["thinking"] = new { type = thinking ? "enabled" : "disabled" };
+        if (deepSeek || options?.UsageObserver is not null) payload["stream_options"] = new { include_usage = true };
         // llama.cpp's schema grammar can deadlock the final-content phase of reasoning models.
         // The planning prompt still requests JSON; keep server-side schema enforcement for instruct models.
-        if (options?.StructuredReplyPlan == true && !(options.EnableThinking ?? profile.EnableThinking))
+        if (options?.StructuredReplyPlan == true && !thinking)
             payload["response_format"] = ReplyPlanResponseFormat.Value;
+        if (options?.StructuredNarrative == true && localLlama && !thinking)
+            payload["response_format"] = options.NarrativeProposalVersion == 2 ? NarrativeResponseFormatV2 : NarrativeResponseFormat;
+        if (deepSeek && (options?.StructuredNarrative == true || options?.StructuredReplyPlan == true))
+            payload["response_format"] = new { type = "json_object" };
         request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         HttpResponseMessage response;
         try
@@ -76,46 +92,157 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
             if (!response.IsSuccessStatusCode)
                 throw await FromErrorResponseAsync(response, cancellationToken);
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            Stream stream;
+            try { stream = await response.Content.ReadAsStreamAsync(cancellationToken); }
+            catch (Exception ex) { throw Classify(ex, cancellationToken); }
+            await using var ownedStream = stream;
             using var reader = new StreamReader(stream);
+            var events = new BoundedSseReader(reader);
+            ChatUsageReport? reportedUsage = null;
+            var hasContent = false;
+            var finishedChoice = false;
             while (true)
             {
-                string? line;
+                cancellationToken.ThrowIfCancellationRequested();
+                string? json;
                 try
                 {
-                    line = await ReadLineWithIdleAsync(reader, cancellationToken);
+                    json = await ReadDataEventAsync(events, cancellationToken);
                 }
                 catch (Exception ex)
                 {
                     throw Classify(ex, cancellationToken);
                 }
-                if (line is null) yield break;
-                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("data: ")) continue;
-                var json = line[6..];
-                if (json == "[DONE]") yield break;
-                string? chunk;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (json is null) throw Invalid("Stream ended before its completion marker.");
+                if (json == "[DONE]")
+                {
+                    if (!hasContent) throw Invalid("Stream completed without non-whitespace content.");
+                    yield break;
+                }
+                JsonDocument document;
                 try
                 {
-                    using var document = JsonDocument.Parse(json);
-                    chunk = document.RootElement.TryGetProperty("choices", out var choices) &&
-                            choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0 &&
-                            choices[0].TryGetProperty("delta", out var delta) &&
-                            delta.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String
-                        ? content.GetString()
-                        : null;
+                    document = JsonDocument.Parse(json);
                 }
-                catch (JsonException ex)
+                catch (JsonException)
                 {
-                    // 一个坏帧不能假装是"回复正常结束"：那会让界面看到半句话却以为说完了。
-                    throw ModelProviderError.InvalidResponse($"data: {json}", profile.ModelName, ex);
+                    // Provider drafts and hidden reasoning must never be copied into diagnostics.
+                    throw Invalid("Malformed SSE JSON.");
                 }
-                if (chunk is not null) yield return chunk;
+                using var ownedDocument = document;
+                // Billing is independent of whether the final content is usable (length, refusal, bad shape).
+                // A valid provider usage report must survive that later failure.
+                var frameUsage = ParseUsage(document.RootElement);
+                if (frameUsage is { } usage)
+                {
+                    if (reportedUsage is not null && reportedUsage != usage)
+                        throw Invalid("Conflicting repeated usage.");
+                    if (reportedUsage is null)
+                    {
+                        reportedUsage = usage;
+                        // The host owns persistence. Do not swallow an observer failure or retry a request.
+                        options?.UsageObserver?.Invoke(usage);
+                    }
+                }
+                var frame = ParseFrame(document.RootElement, frameUsage is not null);
+                if (finishedChoice && !string.IsNullOrEmpty(frame.Content))
+                    throw Invalid("Content followed a terminal choice.");
+                finishedChoice |= frame.Finished;
+                if (!string.IsNullOrEmpty(frame.Content))
+                {
+                    hasContent |= !string.IsNullOrWhiteSpace(frame.Content);
+                    yield return frame.Content;
+                }
             }
         }
     }
 
+    // Constrain shape only. The model still chooses silence or speech and supplies every word;
+    // the host's perception, prose binding and delivery validation remain authoritative.
+    private static readonly object NarrativeResponseFormat = new
+    {
+        type = "json_schema",
+        json_schema = new
+        {
+            name = "narrative_proposal", strict = true,
+            schema = new
+            {
+                type = "object", additionalProperties = false,
+                required = new[] { "mode", "prose", "perceivedSeqs" },
+                properties = new
+                {
+                    mode = new { type = "string", @enum = new[] { "immediate", "silence" } },
+                    prose = new { type = "string", minLength = 1 },
+                    perceivedSeqs = new { type = "array", items = new { type = "integer" }, maxItems = 64 }
+                }
+            }
+        }
+    };
+
+    private static readonly object NarrativeResponseFormatV2 = new
+    {
+        type = "json_schema",
+        json_schema = new
+        {
+            name = "narrative_proposal_v2", strict = true,
+            schema = new
+            {
+                type = "object", additionalProperties = false,
+                required = new[] { "version", "prose", "mode", "perceivedSeqs", "cognitions", "changes", "intentions" },
+                properties = new
+                {
+                    version = new { type = "integer", @enum = new[] { 2 } },
+                    prose = new { type = "string", minLength = 1 },
+                    mode = new { type = "string", @enum = new[] { "immediate", "silence", "deferred" } },
+                    perceivedSeqs = new { type = "array", items = new { type = "integer" }, maxItems = 64 },
+                    cognitions = new
+                    {
+                        type = "array", maxItems = 6,
+                        items = new
+                        {
+                            type = "object", additionalProperties = false, required = new[] { "kind", "quote" },
+                            properties = new
+                            {
+                                kind = new { type = "string", @enum = new[] { "CharacterFiction", "CharacterBelief", "Proposal" } },
+                                quote = new { type = "string", minLength = 1, maxLength = 320 },
+                            },
+                        },
+                    },
+                    changes = new
+                    {
+                        type = "array", maxItems = 4,
+                        items = new
+                        {
+                            type = "object", additionalProperties = false, required = new[] { "domain", "text" },
+                            properties = new
+                            {
+                                domain = new { type = "string", @enum = new[] { "scene", "mood", "motive", "relationship" } },
+                                text = new { type = "string", maxLength = 320 },
+                            },
+                        },
+                    },
+                    intentions = new
+                    {
+                        type = "array", maxItems = 3,
+                        items = new
+                        {
+                            type = "object", additionalProperties = false, required = new[] { "topic", "afterSeconds", "ttlSeconds" },
+                            properties = new
+                            {
+                                topic = new { type = "string", minLength = 1, maxLength = 160 },
+                                afterSeconds = new { type = "integer", minimum = 60, maximum = 604800 },
+                                ttlSeconds = new { type = "integer", minimum = 60, maximum = 86400 },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    };
+
     /// <summary>读取空档上限内的单行；空档超限归类为超时，调用方取消仍按取消传播。</summary>
-    private async Task<string?> ReadLineWithIdleAsync(StreamReader reader, CancellationToken cancellationToken)
+    private async Task<string?> ReadLineWithIdleAsync(BoundedSseReader reader, CancellationToken cancellationToken)
     {
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         idle.CancelAfter(idleWindow);
@@ -129,6 +256,159 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
         }
     }
 
+    private async Task<string?> ReadDataEventAsync(BoundedSseReader reader, CancellationToken token)
+    {
+        var data = new StringBuilder();
+        while (true)
+        {
+            var line = await ReadLineWithIdleAsync(reader, token);
+            if (line is null) return data.Length > 0 ? data.ToString() : null;
+            if (line.Length == 0)
+            {
+                if (data.Length > 0) return data.ToString();
+                continue;
+            }
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            var value = line.AsMemory(5);
+            if (value.Span.StartsWith(" ")) value = value[1..];
+            if (data.Length + value.Length + 1 > BoundedSseReader.MaximumFrameCharacters)
+                throw Invalid("SSE event exceeded its size limit.");
+            if (data.Length > 0) data.Append('\n');
+            data.Append(value.Span);
+        }
+    }
+
+    private ChatUsageReport? ParseUsage(JsonElement root)
+    {
+        RequireObject(root);
+        if (root.TryGetProperty("usage", out var value) && value.ValueKind != JsonValueKind.Null)
+        {
+            RequireObject(value);
+            var prompt = UsageValue(value, "prompt_tokens");
+            var completion = UsageValue(value, "completion_tokens");
+            var total = UsageValue(value, "total_tokens");
+            if (prompt > long.MaxValue - completion || prompt + completion != total)
+                throw Invalid("Inconsistent usage totals.");
+            return new(prompt, completion, total);
+        }
+        return null;
+    }
+
+    private StreamFrame ParseFrame(JsonElement root, bool hasUsage)
+    {
+        if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+            throw StreamError(error);
+        if (!root.TryGetProperty("choices", out var choices))
+        {
+            if (hasUsage) return new(null, false);
+            throw Invalid("Stream frame omitted choices and usage.");
+        }
+        if (choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() > 1)
+            throw Invalid("Invalid stream choices.");
+        if (choices.GetArrayLength() == 0) return new(null, false);
+        var choice = choices[0];
+        RequireObject(choice);
+        if (choice.TryGetProperty("index", out var index)
+            && (index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out var number) || number != 0))
+            throw Invalid("Unexpected choice index.");
+        var finished = false;
+        if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)
+        {
+            if (reason.ValueKind != JsonValueKind.String) throw Invalid("Invalid finish reason.");
+            if (reason.GetString() != "stop") throw Invalid("Generation did not finish with a complete text answer.");
+            finished = true;
+        }
+        if (!choice.TryGetProperty("delta", out var delta))
+        {
+            if (finished) return new(null, true);
+            throw Invalid("Stream choice omitted its delta.");
+        }
+        RequireObject(delta);
+        if (delta.TryGetProperty("tool_calls", out var tools) && tools.ValueKind != JsonValueKind.Null
+            && (tools.ValueKind != JsonValueKind.Array || tools.GetArrayLength() > 0))
+            throw Invalid("Tool calls are not supported by this text request.");
+        if (!delta.TryGetProperty("content", out var content) || content.ValueKind == JsonValueKind.Null)
+            return new(null, finished);
+        if (content.ValueKind != JsonValueKind.String) throw Invalid("Content delta was not text.");
+        return new(content.GetString(), finished);
+    }
+
+    private long UsageValue(JsonElement usage, string name)
+    {
+        if (!usage.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number
+            || !value.TryGetInt64(out var number) || number < 0) throw Invalid("Invalid token usage.");
+        return number;
+    }
+
+    private void RequireObject(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Object) throw Invalid("Expected an object in the stream frame.");
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in value.EnumerateObject())
+            if (!names.Add(property.Name)) throw Invalid("Duplicate property in the stream frame.");
+    }
+
+    private ModelProviderException StreamError(JsonElement error)
+    {
+        var code = error.ValueKind == JsonValueKind.Object && error.TryGetProperty("code", out var field)
+            && field.ValueKind == JsonValueKind.String ? field.GetString() : null;
+        if (code is null && error.ValueKind == JsonValueKind.Object && error.TryGetProperty("type", out field)
+            && field.ValueKind == JsonValueKind.String) code = field.GetString();
+        var status = code switch
+        {
+            "invalid_api_key" or "authentication_error" => System.Net.HttpStatusCode.Unauthorized,
+            "rate_limit_exceeded" or "rate_limit_error" => System.Net.HttpStatusCode.TooManyRequests,
+            "context_length_exceeded" => System.Net.HttpStatusCode.BadRequest,
+            "server_error" or "insufficient_system_resource" => System.Net.HttpStatusCode.ServiceUnavailable,
+            _ => System.Net.HttpStatusCode.OK
+        };
+        // Only a recognized code is used for classification, never the provider's private message.
+        return ModelProviderError.FromStatus(status,
+            code == "context_length_exceeded" ? code : "Provider reported a stream error.", null, profile.ModelName);
+    }
+
+    private ModelProviderException Invalid(string reason) => ModelProviderError.InvalidResponse(reason, profile.ModelName);
+    private sealed record StreamFrame(string? Content, bool Finished);
+
+    private sealed class BoundedSseReader(StreamReader reader)
+    {
+        internal const int MaximumFrameCharacters = 256 * 1024;
+        private const int MaximumStreamCharacters = 4 * 1024 * 1024;
+        private readonly char[] _buffer = new char[4096];
+        private int _offset, _count, _received;
+        private bool _skipLf;
+
+        public async Task<string?> ReadLineAsync(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var line = new StringBuilder();
+            while (true)
+            {
+                if (_offset == _count)
+                {
+                    _count = await reader.ReadAsync(_buffer.AsMemory(), token);
+                    _offset = 0;
+                    if (_count == 0) return line.Length == 0 ? null : line.ToString();
+                    _received += _count;
+                    if (_received > MaximumStreamCharacters) throw ModelProviderError.InvalidResponse("SSE stream exceeded its size limit.");
+                }
+                var character = _buffer[_offset++];
+                if (_skipLf)
+                {
+                    _skipLf = false;
+                    if (character == '\n') continue;
+                }
+                if (character is '\r' or '\n')
+                {
+                    _skipLf = character == '\r';
+                    return line.ToString();
+                }
+                if (line.Length >= MaximumFrameCharacters) throw ModelProviderError.InvalidResponse("SSE line exceeded its size limit.");
+                line.Append(character);
+            }
+        }
+    }
+
     /// <summary>错误体只取有界片段并遮掉本 Profile 的密钥：Provider 会把请求头回显在错误里。</summary>
     private async Task<ModelProviderException> FromErrorResponseAsync(HttpResponseMessage response,
         CancellationToken cancellationToken)
@@ -136,15 +416,24 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
         string? body;
         try
         {
-            body = await ReadBoundedAsync(response, cancellationToken);
+            using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            idle.CancelAfter(idleWindow);
+            body = await ReadBoundedAsync(response, idle.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The status is already known; an optional error body cannot keep the request alive.
+            body = null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             body = null;
         }
-        return ModelProviderError.FromStatus(response.StatusCode,
+        var failure = ModelProviderError.FromStatus(response.StatusCode,
             body is null ? null : LlamaServerManager.RedactSecret(body, profile.ApiKey),
             response.Headers.RetryAfter?.Delta, profile.ModelName);
+        return new(failure.Code, failure.SafeMessage, failure.Retryable, failure.RetryAfter,
+            $"Provider HTTP status {(int)response.StatusCode}; response body omitted.");
     }
 
     private static async Task<string?> ReadBoundedAsync(HttpResponseMessage response, CancellationToken token)
@@ -152,7 +441,13 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
         await using var stream = await response.Content.ReadAsStreamAsync(token);
         using var reader = new StreamReader(stream);
         var buffer = new char[ModelProviderError.MaximumDiagnosticCharacters];
-        var read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), token);
+        var read = 0;
+        while (read < buffer.Length)
+        {
+            var received = await reader.ReadAsync(buffer.AsMemory(read), token);
+            if (received == 0) break;
+            read += received;
+        }
         return read <= 0 ? string.Empty : new string(buffer, 0, read);
     }
 
@@ -162,8 +457,15 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
         // 这里改成包装类型就会把用户主动停止记成模型故障（Failed + provider_cancelled）。
         OperationCanceledException when cancellationToken.IsCancellationRequested => exception,
         ModelProviderException provider => provider,
-        _ => ModelProviderError.FromException(exception, cancellationToken.IsCancellationRequested, profile.ModelName)
+        _ => SafeTransportFailure(exception, cancellationToken)
     };
+
+    private ModelProviderException SafeTransportFailure(Exception exception, CancellationToken token)
+    {
+        var failure = ModelProviderError.FromException(exception, token.IsCancellationRequested, profile.ModelName);
+        return new(failure.Code, failure.SafeMessage, failure.Retryable, failure.RetryAfter,
+            $"Provider transport failure ({exception.GetType().Name}).");
+    }
 
     private static class ReplyPlanResponseFormat
     {

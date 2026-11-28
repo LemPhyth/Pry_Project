@@ -20,8 +20,11 @@ public sealed record DataDirectoryObservation(
 {
     public DataDirectoryObservation Validate()
     {
-        NarrativeGuard.RequireText(DataDirectoryPath, nameof(DataDirectoryPath),
-            NarrativeContractReason.WriteLockStateUnknown);
+        // A filesystem path is not a narrative identifier. Its length is bounded by the
+        // host filesystem, not MaxIdentifierLength (128); the host owns normalization.
+        if (string.IsNullOrWhiteSpace(DataDirectoryPath))
+            throw new NarrativeContractException($"{nameof(DataDirectoryPath)} 不能为空。",
+                NarrativeContractReason.WriteLockStateUnknown);
         return this;
     }
 }

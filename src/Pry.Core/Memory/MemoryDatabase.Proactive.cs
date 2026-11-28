@@ -198,12 +198,19 @@ public sealed partial class MemoryDatabase
     }
 
     public async Task<long?> CompleteProactiveAttemptAsync(ProactiveAttempt attempt, string content, DateTimeOffset now,
-        CancellationToken token = default, Pry.Core.Runtime.DeliveryPermission? runtimePermission = null)
+        CancellationToken token = default, Pry.Core.Runtime.DeliveryPermission? runtimePermission = null, long? memoryRevision=null)
     {
         if (string.IsNullOrWhiteSpace(content) || content.Length > 500) throw new ArgumentException("Invalid proactive content.", nameof(content));
         var policy = attempt.Policy.Policy;
         await using var connection = await OpenAsync(token);
         await using var transaction = connection.BeginTransaction(deferred: false);
+        if(memoryRevision is not null)
+        {
+            await using var fence=connection.CreateCommand();fence.Transaction=transaction;
+            fence.CommandText="SELECT COALESCE((SELECT epoch FROM memory_scopes WHERE scope_key=$s),0)";
+            fence.Parameters.AddWithValue("$s",MemoryScope.ForCharacter(policy.CharacterId).Key);
+            if(Convert.ToInt64(await fence.ExecuteScalarAsync(token))!=memoryRevision)return null;
+        }
         if (runtimePermission is { } permission)
         {
             await using var guard = connection.CreateCommand();

@@ -52,7 +52,10 @@ public static class ModelProviderError
     {
         var text = bodyExcerpt ?? string.Empty;
         var suffix = modelId is null ? string.Empty : $"（模型 {modelId}）";
-        if (IsContextOverflow(status, text))
+        // An upstream error may echo a prompt containing these words. Explicit auth, rate-limit
+        // and timeout statuses stay authoritative; their remedy is not shortening the conversation.
+        if (status is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+            or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests) && IsContextOverflow(status, text))
             return new(ProviderErrorCodes.ContextOverflow, "对话内容超出模型可处理的上下文长度，请缩短历史或降低上下文设置。",
                 false, null, Trim(text), innerException);
         return status switch

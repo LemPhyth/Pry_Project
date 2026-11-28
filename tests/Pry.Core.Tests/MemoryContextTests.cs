@@ -105,7 +105,8 @@ public sealed class MemoryContextTests : IAsyncLifetime
         var older = await Claim(await Turn("我住在上海"));
         var newer = await Claim(await Turn("更正，我住在杭州", "b"));
         Assert.True(await Repo.CompleteAsync(newer, await new ExplicitFactExtractor().ExtractAsync(newer, Token), _now, Token));
-        Assert.True(await Repo.CompleteAsync(older, await new ExplicitFactExtractor().ExtractAsync(older, Token), _now, Token));
+        // The newer correction advances the scope fence, so an older claimed job is rejected rather than reported successful.
+        Assert.False(await Repo.CompleteAsync(older, await new ExplicitFactExtractor().ExtractAsync(older, Token), _now, Token));
         var rows = await Repo.ListAsync(_scope, Token);
         Assert.Equal("用户住在杭州", Assert.Single(rows, x => x.Status == "active").Record.Summary);
         Assert.Single(rows, x => x.Status == "superseded");

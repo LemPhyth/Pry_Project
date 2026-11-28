@@ -4,7 +4,8 @@ using Pry.Core.Models;
 
 namespace Pry.Api.Services;
 
-public sealed class ConversationApplicationService(MemoryDatabase database, CompanionOperationCoordinator? operations = null)
+public sealed class ConversationApplicationService(MemoryDatabase database, CompanionOperationCoordinator? operations = null,
+    ConversationSessionService? sessions = null)
 {
     public Task<IReadOnlyList<ConversationRoom>> ListAsync(int limit, CancellationToken token) =>
         database.ListConversationsAsync(Math.Clamp(limit, 1, 200), token);
@@ -39,7 +40,8 @@ public sealed class ConversationApplicationService(MemoryDatabase database, Comp
     {
         using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
         _ = await GetAsync(id, token);
-        await database.DeleteConversationAsync(id, token, forgetExclusiveMemories);
+        if (sessions is null) await database.DeleteConversationAsync(id, token, forgetExclusiveMemories);
+        else await sessions.DeleteConversationAsync(id, forgetExclusiveMemories, token);
     }
 
     public async Task<IReadOnlyList<ChatMessage>> MessagesAsync(string id, int limit, CancellationToken token)

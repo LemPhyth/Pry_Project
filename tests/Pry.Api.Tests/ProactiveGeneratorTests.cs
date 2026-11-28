@@ -10,6 +10,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Pry.Api.Services;
 using Pry.Core.Memory;
+using Pry.Core.Inference;
+using Pry.Contracts;
 using Pry.Core.Models;
 using Xunit;
 
@@ -64,9 +66,14 @@ public sealed class ProactiveGeneratorTests
             Assert.True(generator.IsReady);
             var policy = new ProactivePolicy(role.Id, "room", true);
             if (error is null) Assert.Equal(output, await generator.GenerateAsync(policy, ct));
+            else if (error == "empty_output")
+                Assert.Equal(ProviderErrorCodes.InvalidResponse,
+                    (await Assert.ThrowsAsync<ModelProviderException>(() => generator.GenerateAsync(policy, ct))).Code);
             else Assert.Equal(error, (await Assert.ThrowsAsync<ProactiveOutputException>(() => generator.GenerateAsync(policy, ct))).Code);
             Assert.Equal(512, payload.GetProperty("max_tokens").GetInt32());
-            Assert.False(payload.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean());
+            // Generic remote endpoints must not receive llama.cpp-only thinking extensions.
+            Assert.False(payload.TryGetProperty("chat_template_kwargs", out _));
+            Assert.False(payload.TryGetProperty("thinking", out _));
             var prompt = payload.GetProperty("messages")[0].GetProperty("content").GetString()!;
             Assert.Contains(role.Name, prompt); Assert.Contains("猫咪叫雪球", prompt);
             Assert.Contains("后台主动话题任务", prompt);

@@ -21,7 +21,9 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
     CharacterIntelligenceGateway? intelligence = null,
     // 能力执行通道（RT-007）。同一个理由留在同一个位置：缺省即保持接线前的行为，
     // 发行链路由 Program.cs 注入，摘掉接线的洞由 CapabilitySeamWiringTests 守着。
-    CapabilityDispatcher? capabilities = null) : IAsyncDisposable
+    CapabilityDispatcher? capabilities = null,
+    Pry.Api.Narrative.ReplyEngineOptions? replyEngine = null,
+    Pry.Api.Narrative.NarrativeHost? narrativeHost = null) : IAsyncDisposable
 {
     private static readonly string[] ListeningSignals = ["嗯，我在听。", "慢慢说，我在。", "我听着呢。"];
     private readonly ConcurrentDictionary<string, Lazy<Task<ConversationSession>>> _sessions = new(StringComparer.Ordinal);
@@ -33,7 +35,7 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
 
     public async Task<SubmitTurnResponse> SubmitAsync(string conversationId, SubmitTurnRequest request, CancellationToken token)
     {
-        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
+        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token, conversationId);
         var content = ContractValidation.MessageContent(request.Content, requireText: request.StickerId is null);
         var stickerId = ContractValidation.OptionalId(request.StickerId, "stickerId");
         var attachments = await media.ResolveAttachmentsAsync(request.AttachmentIds, token);
@@ -55,7 +57,7 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
 
     public async Task CancelAsync(string conversationId, CancellationToken token)
     {
-        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
+        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token, conversationId);
         var session = await GetAsync(conversationId, token);
         await session.Runtime.CancelActiveTurnAsync("client_cancelled");
         await session.Runtime.ClearPendingOutputsAsync("client_cancelled");
@@ -66,7 +68,7 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
     public async Task<ConversationMutationResponse> DeleteMessageAsync(string conversationId, long messageId,
         CancellationToken token)
     {
-        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
+        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token, conversationId);
         _ = await database.GetConversationAsync(conversationId, token) ?? throw new ResourceNotFoundException("conversation", conversationId);
         var message = await database.GetMessageAsync(conversationId, messageId, token) ?? throw new ResourceNotFoundException("message", messageId);
         await DrainExistingSessionAsync(conversationId, token);
@@ -84,7 +86,7 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
 
     public async Task RegenerateAsync(string conversationId, long assistantMessageId, CancellationToken token)
     {
-        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
+        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token, conversationId);
         var message = await database.GetMessageAsync(conversationId, assistantMessageId, token) ?? throw new ResourceNotFoundException("message", assistantMessageId);
         if (message.Role != ChatRole.Assistant) throw new ApiValidationException("messageId", "只能从助手消息重新生成");
         if (message.Source is MessageSources.InteractionPreset or MessageSources.InteractionGenerated or MessageSources.Proactive)
@@ -103,22 +105,47 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
 
     public async Task UndoAsync(string conversationId, CancellationToken token)
     {
-        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
+        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token, conversationId);
         _ = await database.GetConversationAsync(conversationId, token) ?? throw new ResourceNotFoundException("conversation", conversationId);
-        await DrainExistingSessionAsync(conversationId, token);
-        if (!_undo.TryGetValue(conversationId, out var stack)) throw new ApiValidationException("conversationId", "没有可撤销的操作");
-        ConversationMutationSnapshot snapshot;
-        lock (stack)
+        var gate = GetCommandGate(conversationId);
+        await gate.WaitAsync(token);
+        try
         {
-            if (!stack.TryPop(out snapshot!)) throw new ApiValidationException("conversationId", "没有可撤销的操作");
+            await DrainExistingSessionAsync(conversationId, token);
+            if (!_undo.TryGetValue(conversationId, out var stack)) throw new ApiValidationException("conversationId", "没有可撤销的操作");
+            ConversationMutationSnapshot snapshot;
+            lock (stack)
+            {
+                if (!stack.TryPeek(out snapshot!)) throw new ApiValidationException("conversationId", "没有可撤销的操作");
+            }
+            await database.RestoreConversationMutationAsync(snapshot, token);
+            lock (stack)
+            {
+                if (stack.TryPeek(out var current) && ReferenceEquals(current, snapshot)) stack.Pop();
+            }
+            GetEventLog(conversationId).Publish("conversation.changed", new { reason = "mutation_undone" });
         }
-        await database.RestoreConversationMutationAsync(snapshot, token);
-        GetEventLog(conversationId).Publish("conversation.changed", new { reason = "mutation_undone" });
+        finally { gate.Release(); }
+    }
+
+    public async Task DeleteConversationAsync(string conversationId, bool forgetExclusiveMemories, CancellationToken token)
+    {
+        var gate = GetCommandGate(conversationId);
+        await gate.WaitAsync(token);
+        try
+        {
+            await DrainExistingSessionAsync(conversationId, token);
+            await database.DeleteConversationAsync(conversationId, token, forgetExclusiveMemories);
+            _undo.TryRemove(conversationId, out _);
+            if (_sessions.TryRemove(conversationId, out var lazy) && lazy.IsValueCreated)
+                await (await lazy.Value).Runtime.DisposeAsync();
+        }
+        finally { gate.Release(); }
     }
 
     public async Task<ChatMessage> SendListeningSignalAsync(string conversationId, CancellationToken token)
     {
-        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
+        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token, conversationId);
         _ = await database.GetConversationAsync(conversationId, token)
             ?? throw new ResourceNotFoundException("conversation", conversationId);
         var now = DateTimeOffset.UtcNow;
@@ -141,7 +168,7 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
     public async Task<InteractionCommandResponse> ExecuteInteractionAsync(string conversationId,
         ExecuteInteractionRequest request, CancellationToken token)
     {
-        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
+        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token, conversationId);
         var actionId = ContractValidation.Required(request.ActionId, "actionId", 128);
         var idempotencyKey = ContractValidation.Required(request.IdempotencyKey, "idempotencyKey", 128);
         if (!Regex.IsMatch(actionId, "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$", RegexOptions.CultureInvariant))
@@ -272,33 +299,51 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
     {
         var room = await database.GetConversationAsync(conversationId, token) ?? throw new ResourceNotFoundException("conversation", conversationId);
         var character = runtime.Characters.FirstOrDefault(x => x.Id == room.CharacterId) ?? runtime.Characters[0];
+        // Legacy rooms may predate character binding. Persist the same fallback already used for replies,
+        // before recording character-scoped input provenance; never invent a mismatched memory scope.
+        if (string.IsNullOrWhiteSpace(room.CharacterId))
+            await database.EnsureConversationAsync(conversationId, character.Id, token);
         var events = GetEventLog(conversationId);
         var composer = new DeferredReplyComposer(async (request, ct) =>
         {
+            if (replyEngine?.IsNarrator == true)
+                return await (narrativeHost ?? throw new InvalidOperationException("Narrator host is missing."))
+                    .ComposeAsync(character, request, ct);
             var components = await runtime.GetComponentsAsync(ct);
             var planner = new ReplyPlanner(database, (Pry.Core.Abstractions.IMemoryRetriever?)memoryRetriever ?? database,
                 new PromptBuilder(), components.Router, character, character.InitialState, components.Stickers);
-            return await new ReplyPlannerComposer(planner, runtime.TurnSettings).ComposeAsync(request, ct);
-        });
-        var store = new DatabaseRuntimeStore(database);
+            if (replyEngine?.Mode == "legacy-scene")
+                request = request with { Advice = (request.Advice ?? new ReplyAdvice(true,
+                    Pry.Core.Intelligence.ResponseIntent.ContinueTopic, "scene_control")) with
+                    { PromptBlock = (request.Advice?.PromptBlock ?? "") + "\n请从当前角色处境自然接续这段对话。" } };
+            return await new ReplyPlannerComposer(planner, runtime.TurnSettings, database.LongTerm,
+                MemoryScope.ForCharacter(character.Id)).ComposeAsync(request, ct);
+        }, replyEngine?.IsNarrator == true ? narrativeHost!.CompleteAsync : null);
+        var store = new DatabaseRuntimeStore(database, MemoryScope.ForCharacter(character.Id),
+            replyEngine?.IsNarrator == true ? narrativeHost : null);
         ConversationRuntime? built = null;
         var sink = new ConversationRuntimeEventSink(events, logger, () => built, capabilities);
         // 说话前那一问交给角色智能，投递后的终局由同一个输出通道的内侧装饰器旁听回来。
         // 两者要么都接、要么都不接：只接一半会出现"有决策没人收"或"回报的是没决策过的轮次"。
-        IRuntimeOutputSink output = intelligence is null ? sink : new CharacterIntelligenceOutputSink(sink, intelligence);
+        IRuntimeOutputSink output = intelligence is null || replyEngine?.IsNarrator == true
+            ? sink : new CharacterIntelligenceOutputSink(sink, intelligence);
         // preferences.json 是用户可编辑文件，PATCH 上的校验管不到它；越界频率在这里收回合法区间，
         // NaN 按"未配置"处理。理由见 §3.1：0 会让消息落库却永不成轮，不该由一个坏值意外达成。
         var configuredFrequency = runtime.TurnSettings.ReplyFrequency;
         built = await ConversationRuntime.CreateAsync(new ConversationRuntimeOptions(conversationId,
-            character.Id, TimeProvider.System, RuntimeSettings.FromTurnTaking(runtime.TurnSettings),
+            character.Id, TimeProvider.System, replyEngine?.IsNarrator == true
+                ? RuntimeSettings.FromTurnTaking(runtime.TurnSettings) with { TriggerMode = ReplyTriggerMode.MessageCount }
+                : RuntimeSettings.FromTurnTaking(runtime.TurnSettings),
             store, composer,
+            replyEngine?.IsNarrator == true ? new Pry.Api.Narrative.NarrativeAdmissionAdvisor() :
             intelligence?.CreateAdvisor(conversationId, character, runtime.TurnSettings)
                 ?? new TransitionalReplyAdvisor(),
             new StickerInterruptClassifier(new InterruptClassifier(runtime.Stickers)), output)
         {
             CharacterNames = new[] { character.Name, character.CardName }
                 .Where(x => !string.IsNullOrWhiteSpace(x)).ToArray(),
-            ReplyFrequency = double.IsFinite(configuredFrequency) ? Math.Clamp(configuredFrequency, 0d, 1d) : 1.0
+            ReplyFrequency = replyEngine?.IsNarrator == true ? 1.0 :
+                double.IsFinite(configuredFrequency) ? Math.Clamp(configuredFrequency, 0d, 1d) : 1.0
         }, token);
         events.Publish("session.ready", new { conversationId, characterId = character.Id });
         return new ConversationSession(built, events, store);
@@ -374,6 +419,9 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
     public bool HasActiveTurnsExcept(string conversationId) => _sessions.Any(pair => pair.Key != conversationId &&
         pair.Value.IsValueCreated && (!pair.Value.Value.IsCompletedSuccessfully || !pair.Value.Value.Result.Runtime.IsIdle()));
 
+    public bool HasActiveTurnsIn(string conversationId) => _sessions.TryGetValue(conversationId, out var lazy) &&
+        lazy.IsValueCreated && (!lazy.Value.IsCompletedSuccessfully || !lazy.Value.Result.Runtime.IsIdle());
+
     /// <summary>
     /// 空闲驱逐：把长时间完全安静、可安全重建的运行时从内存卸载。
     /// 丢掉的只有进程内缓冲；会话连续性与 fencing epoch 一直在持久层。
@@ -440,6 +488,7 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
         var persisted = await database.LoadRuntimeStateAsync(conversationId, token);
         var baseShape = new ConversationRuntimeStateResponse
         {
+            ReplyEngine = replyEngine?.Mode ?? "legacy",
             ConversationId = conversationId,
             CharacterId = room.CharacterId,
             Started = false,
@@ -505,6 +554,24 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
         return (rt, new ProactiveCandidate(attempt.Id, rt.ConversationId, rt.CharacterInstanceId, "idle_threshold",
             new TurnIdentity(0, 0, rt.Epoch), rt.ConversationProgress, now, now.AddMinutes(2),
             ResponsePlan.Nothing("generation_pending"), attempt.Id));
+    }
+
+    public async Task<(ConversationRuntime Runtime, ProactiveCandidate Candidate)?> TryCaptureNarrativeAsync(
+        string conversationId, string candidateId, DateTimeOffset expiresAt, bool worldOnly, CancellationToken token)
+    {
+        var session = await GetAsync(conversationId, token);
+        var candidate = await session.Runtime.TryCaptureProactiveAsync(candidateId, expiresAt, worldOnly, token);
+        return candidate is null ? null : (session.Runtime, candidate);
+    }
+
+    public async Task<DeliveryPermission> CommitProactiveWorldAsync(ConversationRuntime owner, ProactiveCandidate candidate,
+        Func<CancellationToken, Task<DeliveryPermission>> commit, CancellationToken token)
+    {
+        if (!_sessions.TryGetValue(candidate.ConversationId, out var lazy) || !lazy.IsValueCreated ||
+            !ReferenceEquals((await lazy.Value).Runtime, owner))
+            return new(false, candidate.CapturedIdentity, 0, candidate.ConversationId,
+                candidate.CapturedIdentity.FencedRevision, Reason: "runtime_replaced");
+        return await owner.CommitProactiveWorldAsync(candidate, commit, token);
     }
 
     public async Task<DeliveryReport> DeliverProactiveAsync(ConversationRuntime owner, ProactiveCandidate candidate,

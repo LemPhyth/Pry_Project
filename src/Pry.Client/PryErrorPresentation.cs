@@ -42,6 +42,34 @@ public sealed record PryUserError(
 /// </summary>
 public static class PryErrorPresenter
 {
+    /// <summary>A turn failure is not an event-stream reconnect failure. Never suggest resending an uncertain generation.</summary>
+    public static PryUserError DescribeTurnFailure(string? code, string? message, string? traceId, bool? retryable = null)
+    {
+        var normalized = code;
+        foreach (var prefix in new[] { "narrator_provider_failed:", "narrator_runtime_failed:" })
+            if (normalized?.StartsWith(prefix, StringComparison.Ordinal) == true) normalized = normalized[prefix.Length..];
+        var (kind, headline, body) = normalized switch
+        {
+            ProviderErrorCodes.Auth => (PryErrorKind.ProviderRejected, "模型服务拒绝了凭据", "请在模型设置中检查 API Key，修正后再发起新的请求。"),
+            ProviderErrorCodes.RateLimited => (PryErrorKind.RateLimited, "模型服务暂时限流", "请稍后再发起新的请求；先查看历史，确认这轮是否已有内容送达。"),
+            ProviderErrorCodes.ContextOverflow or "narrator_context_budget_exceeded" or "narrator_context_rejected" =>
+                (PryErrorKind.ModelCapacity, "这轮上下文超出预算", "请缩短输入，或在模型设置中调整上下文和输出上限。"),
+            "narrator_output_budget_invalid" => (PryErrorKind.ModelCapacity, "输出预算不可用", "请在模型设置中给回复保留有效的输出上限。"),
+            "api_background_disabled" => (PryErrorKind.RequestRejected, "后台 API 调用未获许可", "请到主动话题设置检查独立的后台 API 许可；主动联系开关不会自动开启此许可。"),
+            "api_background_limit" => (PryErrorKind.RequestRejected, "后台 API 次数已达上限", "请在主动话题设置查看本模型今日已用和剩余次数，等待额度重置或明确修改上限。"),
+            "api_call_permission_changed" => (PryErrorKind.RequestRejected, "后台调用许可已经变化", "本轮资格已失效，请检查最新设置；上游可能已经受理，用量仍以实际记录为准。"),
+            "api_acceptance_limit" => (PryErrorKind.RequestRejected, "本轮测试调用已达上限", "请停止追加调用，由验收负责人核对测试预算后再继续。"),
+            ProviderErrorCodes.Timeout or "narrator_provider_timeout" or "narrator_timeout" => (PryErrorKind.Timeout, "模型响应超时", "本轮结果和用量可能仍未知，请先核对历史和调用记录；超时或取消不保证上游没有产生消耗。"),
+            ProviderErrorCodes.ModelUnavailable or "narrator_provider_failed" => (PryErrorKind.ModelServiceUnavailable, "模型服务暂时不可用", "请检查模型服务和配置，先核对历史及调用记录，再决定是否发起新的请求。"),
+            ProviderErrorCodes.InvalidResponse or "narrator_invalid_output" => (PryErrorKind.ProviderRejected, "模型输出未通过校验", "没有把无效内容当成正常回复，请查看详情中的错误编号并检查模型配置。"),
+            ProviderErrorCodes.Cancelled or "narrator_provider_cancelled" => (PryErrorKind.RequestRejected, "这轮模型调用已停止", "请先核对历史和调用记录；停止不保证上游没有产生消耗。"),
+            _ => (PryErrorKind.BackendFault, "这轮回复未完成", "请先查看会话历史，再打开本次错误详情核对原因；不会自动重新生成。")
+        };
+        var stopped = normalized is ProviderErrorCodes.Cancelled or "narrator_provider_cancelled";
+        return new PryUserError(kind, headline, (stopped ? "这轮调用已停止。" : "这轮回复失败。") + body,
+            Technical(code, 0, message, traceId) + (retryable is { } value ? $" · retryable={value.ToString().ToLowerInvariant()}" : ""), false);
+    }
+
     private static readonly (PryErrorKind Kind, string Headline, string Body, bool CanRetry) UnknownCase =
         (PryErrorKind.Unknown, "Pry 遇到了未预期的问题", "这次操作没有完成，可以先重试；反复出现请反馈技术详情。", true);
 
@@ -82,6 +110,13 @@ public static class PryErrorPresenter
             ("interaction_not_available", _) => Rejected("这个角色现在不做这个动作", "换一种互动，或在角色设置里启用它。"),
             ("interaction_cooldown", _) => Limited("这一下太快了", "等几秒再试，普莱会回应你。"),
             ("proactive_not_ready", _) => Rejected("主动话题还没准备好", "先正常聊一句加载模型，或保持这个开关关闭。"),
+            ("narrator_required", _) => Rejected("请在新叙事实验中登记续聊", "当前回复链不支持这个入口，切换到新叙事实验后再使用。"),
+            ("intent_source_unavailable", _) => Rejected("这条消息还不能登记续聊", "需要本房间保留的用户消息及其已完成的新叙事回合，请等这轮结束后再登记。"),
+            ("intent_capacity", _) => Rejected("待续聊计划已满", "请先查看并取消不再需要的待续聊计划，再登记新的计划。"),
+            ("api_background_disabled", _) => Rejected("后台 API 调用未获许可", "请在主动话题设置中检查独立的后台 API 许可。"),
+            ("api_background_limit", _) => Rejected("后台 API 次数已达上限", "请查看本模型今日已用和剩余次数，等待重置或明确修改上限。"),
+            ("api_call_permission_changed", _) => Rejected("后台调用许可已经变化", "请重新读取设置和调用记录，核对当前许可及本轮结果。"),
+            ("api_acceptance_limit", _) => Rejected("测试调用已达上限", "请由验收负责人核对调用预算后再继续。"),
             (ProviderErrorCodes.Auth, _) => (PryErrorKind.ProviderRejected, "模型服务不认这个密钥",
                 "在设置里检查该 Provider 的 API Key；改完保存后重试。", false),
             (ProviderErrorCodes.RateLimited, _) => Limited("模型服务让我们慢一点",
@@ -119,6 +154,10 @@ public static class PryErrorPresenter
     private static (PryErrorKind Kind, string Headline, string Body, bool CanRetry) Banned(PryBackendException error) =>
         error.Code switch
         {
+            "api_background_disabled" => (PryErrorKind.RequestRejected, "后台 API 调用未获许可", "请在主动话题设置中检查独立的后台 API 许可。", false),
+            "api_background_limit" => (PryErrorKind.RequestRejected, "后台 API 次数已达上限", "请查看本模型今日已用和剩余次数，等待重置或明确修改上限。", false),
+            "api_call_permission_changed" => (PryErrorKind.RequestRejected, "后台调用许可已经变化", "请重新读取许可和调用记录，核对本轮结果；上游已受理的调用可能仍有消耗。", false),
+            "api_acceptance_limit" => (PryErrorKind.RequestRejected, "测试调用已达上限", "请由验收负责人核对调用预算后再继续。", false),
             PryProtocol.MismatchErrorCode => (PryErrorKind.ProtocolMismatch, "协议版本不一致",
                 "界面与本地核心的协议版本不一致，已停止重连。请用同一个发行版启动 Pry（新界面连旧核心、或反过来都会走到这里）。", false),
             PryProtocol.UnauthorizedErrorCode => (PryErrorKind.SessionRejected, "本机会话已失效",

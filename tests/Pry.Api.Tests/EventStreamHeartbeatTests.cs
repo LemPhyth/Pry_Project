@@ -131,10 +131,14 @@ public sealed class EventStreamHeartbeatTests
 
         // 取消与失败各有自己的终态事件；沉默、推迟、围栏淘汰什么都没交付，
         // 补发 turn.completed 会把它们显示成一次已完成的回复。
-        Assert.Equal(published ? 1 : 0, log.CurrentSequence);
-        if (!published) return;
+        Assert.Equal(published ? 2 : 1, log.CurrentSequence);
+        var items=await TakeAsync(log, ct);
+        var terminal=Assert.Single(items,x=>x.Type=="turn.outcome");
+        var terminalPayload=System.Text.Json.JsonSerializer.SerializeToElement(terminal.Data);
+        Assert.Equal(outcome.ToString(),terminalPayload.GetProperty("outcome").GetString());
+        if (!published){Assert.DoesNotContain(items,x=>x.Type=="turn.completed");return;}
 
-        var item = Assert.Single(await TakeAsync(log, ct));
+        var item = Assert.Single(items,x=>x.Type=="turn.completed");
         Assert.Equal("turn.completed", item.Type);
         var payload = System.Text.Json.JsonSerializer.SerializeToElement(item.Data);
         Assert.Equal(7, payload.GetProperty("turnId").GetInt64());
@@ -283,7 +287,7 @@ public sealed class EventStreamHeartbeatTests
             await foreach (var item in log.ReadAsync(0, deadline.Token))
             {
                 taken.Add(item);
-                break;
+                if(taken.Count>=log.CurrentSequence)break;
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }

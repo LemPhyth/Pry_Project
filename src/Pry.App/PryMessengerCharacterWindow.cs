@@ -33,9 +33,13 @@ internal sealed class PryMessengerCharacterWindow : UserControl
     private bool _clearAvatar;
     private CharacterPromptMode _promptMode = CharacterPromptMode.Structured;
     private readonly ContentControl _interactionHost = new();
+    private readonly ContentControl _continuityHost = new();
+    private readonly bool _narrator;
 
-    public PryMessengerCharacterWindow(PryBackendClient api)
+    public PryMessengerCharacterWindow(PryBackendClient api) : this(api, false) { }
+    public PryMessengerCharacterWindow(PryBackendClient api, bool narrator)
     {
+        _narrator = narrator;
         _api = api; Background = Pry.App.Services.PryVisualTheme.Get("Canvas");
         var add = MakeButton("新建角色", NewCharacter);
         var chooseAvatar = MakeButton("选择头像", ChooseAvatarAsync);
@@ -78,7 +82,7 @@ internal sealed class PryMessengerCharacterWindow : UserControl
             new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { structured, legacy } },
             _structuredPanel, _legacyPanel,
             new TextBlock { Text = "初次问候", FontSize = 13, Foreground = Pry.App.Services.PryVisualTheme.Get("Muted") }, _greeting,
-            _interactionHost
+            _interactionHost, _continuityHost
         }};
         var actions = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { saveAndUse, save, close } };
         foreach (var action in actions.Children) action.Margin = new Thickness(8, 0, 0, 0);
@@ -121,6 +125,7 @@ internal sealed class PryMessengerCharacterWindow : UserControl
         {
             _selected = await _api.GetCharacterAsync(id); _avatarMediaId = null; _clearAvatar = false;
             _interactionHost.Content = new InteractionProfilePanel(_api, id);
+            _continuityHost.Content = _narrator ? new NarrativeContinuityPanel(_api, id) : null;
             _name.Text = _selected.Name; _cardName.Text = _selected.CardName; _userName.Text = _selected.UserName;
             _identity.Text = _selected.Identity; _personality.Text = _selected.Personality; _speech.Text = _selected.SpeechStyle;
             _greeting.Text = _selected.Greeting; _rules.Text = string.Join(Environment.NewLine, _selected.BehavioralRules); _facts.Text = string.Join(Environment.NewLine, _selected.WorldFacts);
@@ -135,6 +140,7 @@ internal sealed class PryMessengerCharacterWindow : UserControl
     {
         _selected = null; _avatarMediaId = null; _clearAvatar = false; _list.SelectedItem = null;
         _interactionHost.Content = new TextBlock { Text = "先保存角色，再配置互动" };
+        _continuityHost.Content = null;
         foreach (var box in new[] { _name, _cardName, _identity, _personality, _speech, _greeting, _rules, _facts, _legacyPrompt }) box.Text = "";
         _avatarPreview.Source = null; _avatarPreview.IsVisible = false; SetPromptMode(CharacterPromptMode.Structured);
         _userName.Text = "你"; _status.Text = "正在创建新的角色卡"; _name.Focus();

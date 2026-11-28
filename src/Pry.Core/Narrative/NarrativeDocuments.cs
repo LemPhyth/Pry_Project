@@ -125,6 +125,7 @@ public enum NarrativeIntentStatus
     Cancelled = 2,
     Expired = 3,
     Superseded = 4,
+    Evaluated = 5,
 }
 
 /// <summary>认知类型：v4 §5 的四类资料在这里显式化，防止把虚构当现实。</summary>
@@ -184,6 +185,7 @@ public sealed record NarrativeRequest
 
     /// <summary>实例叙事作用域的最大外发段数（宿主资源与体验上限，不是模型可自报的量）。</summary>
     public int MaxOutboundSegments { get; init; } = 4;
+    public bool CommunicationPermitted { get; init; } = true;
 
     /// <summary>到期推进与场景续接可以没有输入；带输入的回合必须显式声明这一点。</summary>
     public bool RequiresInput { get; init; } = true;
@@ -197,6 +199,11 @@ public sealed record NarrativeRequest
 
     /// <summary>批次上界；无输入的推进批次为 0，意味着这一轮不消费任何输入。</summary>
     public long BatchHighestSeq => Inputs.Count == 0 ? 0 : Inputs.Max(i => i.Seq);
+
+    // A due/scene event advances the story, not the user's input cursor.
+    public bool IsInputFreeAdvance => !RequiresInput && Inputs.Count == 0
+        && Trigger is NarrativeTriggerKind.IntentDue or NarrativeTriggerKind.SceneAdvance;
+    public long ConsumptionUpperBound => IsInputFreeAdvance ? ProcessedThroughAtIssue.Seq : BatchHighestSeq;
 
     public NarrativeRequest Validate()
     {
@@ -321,6 +328,7 @@ public sealed record KnowledgeCandidate
 /// </summary>
 public sealed record NarrativeDraft
 {
+    public NarrativeContinuityProposal? Continuity { get; init; }
     public required CharacterInstanceId InstanceId { get; init; }
     public required string ConversationId { get; init; }
     public required string BatchId { get; init; }
@@ -352,6 +360,7 @@ public sealed record NarrativeDraft
 /// </summary>
 public sealed record NarrativeCommit
 {
+    public NarrativeContinuityProposal? Continuity { get; init; }
     public required string CommitId { get; init; }
     public required CharacterInstanceId InstanceId { get; init; }
     public required string ConversationId { get; init; }

@@ -26,7 +26,7 @@ public static class ProviderTimeouts
     public static readonly TimeSpan ResponseStreamIdle = TimeSpan.FromSeconds(120);
 
     /// <summary>创建模型客户端。超时在构造时定死：<c>Timeout</c> 一旦发出请求就不可改。</summary>
-    public static HttpClient CreateModelClient(bool localLoopback) => new()
+    public static HttpClient CreateModelClient(bool localLoopback) => new(new HttpClientHandler { AllowAutoRedirect = false })
     {
         Timeout = localLoopback ? LocalResponseHeaders : RemoteResponseHeaders
     };

@@ -118,7 +118,10 @@
             <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnDefinitions="*,Auto">
               <Grid Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
                 <TextBlock x:Name="ConversationStatusText" Text="等待连接" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource PryMutedBrush}" VerticalAlignment="Center"/>
-                <Button x:Name="CancelReplyButton" Grid.Column="1" IsVisible="False" Content="停止回复" Click="CancelReply_Click"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="TurnErrorButton" IsVisible="False" Content="查看本次错误" Click="TurnError_Click"/>
+                  <Button x:Name="CancelReplyButton" IsVisible="False" Content="停止回复" Click="CancelReply_Click"/>
+                </StackPanel>
               </Grid>
               <TextBox x:Name="ComposerTextBox" Grid.Row="1" Grid.ColumnSpan="2" Watermark="把想说的话留在这里…"
                        AcceptsReturn="True" TextWrapping="Wrap" MinHeight="52" MaxHeight="150" Padding="0,4"

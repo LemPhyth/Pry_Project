@@ -1,6 +1,6 @@
 # 主动话题调度（COMP-005）
 
-以下为后端已实现的主动话题契约。前端活动上报和通知体验由 COMP-006 接入。
+以下主体描述 legacy 模式的主动话题契约。前端活动上报和通知体验由 COMP-006 接入。Narrator 实验复用策略与活动上报，但使用有来源的显式续聊意图，差异见下节及 [实验入口](narrator-experiment.md)。
 `deliveryAvailable=true` 表示支持调度，允许保存 `enabled=true`，不表示此刻满足发送条件。
 仅复用已经加载的文字模型；模型未加载时状态为 `model_not_loaded`，不会自动启动模型进程。
 不采集按键正文或其他应用信息。
@@ -30,9 +30,18 @@
 这些为保守默认值；首版模型策略固定为 `already_loaded_only`。
 
 数据库 schema v5 新增 proactive_policies（角色唯一键、会话外键、递增版本及完整策略）。
-迁移可重复执行，不修改消息和用户内容。回滚到旧二进制可忽略新增表；无需删除数据库或回填旧数据。
+迁移可重复执行，不修改消息和用户内容。这里的 v5 是历史迁移记录，不是当前程序兼容承诺；schema 12 数据不能直接交回仅支持旧 schema 的二进制，恢复应使用经过版本核验的备份与匹配版本。
 
-## 调度和状态
+## Narrator 实验差异（PRY-NEXT-02）
+
+新链仅评估已登记且来源有效的到期意图，不定时随机发起聊天。登记、查看及取消接口见 [API v1](api-v1.md#narrator-实验增量pry-next-02)，桌面入口与限制见 [Narrator 实验](narrator-experiment.md)。本节优先于下方 legacy 专用生成和计数规则。
+
+- 状态另含 `no_due_intent`、`intent_scheduled` 等意图状态；到期不是发送承诺，静默、取消和失败各有终局。
+- `dailyLimit` 限制已经开始的评估次数；沉默、失败或取消也占一次，防止模型无意义反复推理。`sentToday` 仍只统计真实送达，不能把它当作本日已用调用次数。
+- 独立 `narrative_intent_usage` 保留尝试及实际送达标识，不含正文，也不随删除聊天清空；重启不重发已送达意图，不继续上次中断的生成。
+- 新链经同一 Narrator、上下文编译、校验与原子投递，不使用本页末尾的旧主动生成器提示路径。模型未加载、无新鲜活动、静默时段、前台忙碌或无到期任务时不调用模型。
+
+## legacy 调度和状态
 
 - `GET /api/v1/characters/{characterId}/proactive-status`：200，返回 characterId、conversationId、
   state、lastOutcome、lastAttemptAt、nextAttemptAt、sentToday、awaitingUserReply、modelLoadPolicy。
@@ -54,7 +63,7 @@
 
 schema v6 新增角色调度状态和投递记录（不保存 Prompt 或生成失败正文）。记录不与消息做级联删除，
 避免删除消息绕过频率限制；仅保留角色/会话/消息标识、时间和安全结果码。索引支持角色日计数。
-回滚旧二进制会忽略新增表；无需删除数据库。只有活动心跳持续且用户明确启用的角色参与调度。
+这是 v6 的历史增量说明，不承诺当前新库可以交回旧二进制。只有活动心跳持续且用户明确启用的角色参与调度。
 
 ## 前端接入和验收
 

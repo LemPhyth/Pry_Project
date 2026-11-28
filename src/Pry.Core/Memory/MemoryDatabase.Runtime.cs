@@ -117,25 +117,66 @@ public sealed partial class MemoryDatabase
     /// </summary>
     public async Task<DeliveryPermission> RequestRuntimeDeliveryAsync(string conversationId, TurnIdentity turn,
         long fenceEpoch, int plannedMessageCount, string source, string? commitToken,
-        IReadOnlyList<RuntimePlannedMessage> messages, CancellationToken token = default)
+        IReadOnlyList<RuntimePlannedMessage> messages, CancellationToken token = default,
+        MemoryScope? memoryScope = null, IReadOnlyList<long>? memoryInputIds = null, long? memoryRevision = null)
     {
         await using var connection = await OpenAsync(token);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(token);
+        var permission = await RequestRuntimeDeliveryInTransactionAsync(connection, transaction,
+            conversationId, turn, fenceEpoch, plannedMessageCount, source, commitToken, messages,
+            token, memoryScope, memoryInputIds, memoryRevision);
+        if (permission.Approved) await transaction.CommitAsync(token);
+        else await transaction.RollbackAsync(token);
+        return permission;
+    }
+
+    /// <summary>Same conditions and plan insert, inside the caller's transaction.
+    /// Used when a narrative commit and its sole existing reply plan must be atomic.
+    /// This method never commits or rolls back the supplied transaction.</summary>
+    public async Task<DeliveryPermission> RequestRuntimeDeliveryInTransactionAsync(SqliteConnection connection,
+        SqliteTransaction transaction, string conversationId, TurnIdentity turn, long fenceEpoch,
+        int plannedMessageCount, string source, string? commitToken,
+        IReadOnlyList<RuntimePlannedMessage> messages, CancellationToken token = default,
+        MemoryScope? memoryScope = null, IReadOnlyList<long>? memoryInputIds = null, long? memoryRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(transaction);
+        if (transaction.Connection != connection) throw new ArgumentException("Transaction connection mismatch.");
         await using (var check = connection.CreateCommand())
         {
             check.Transaction = transaction;
             check.CommandText = """
-                SELECT epoch FROM conversation_runtime WHERE conversation_id=$c;
+                SELECT COALESCE(r.epoch,0) FROM conversations c
+                  LEFT JOIN conversation_runtime r ON r.conversation_id=c.id
+                WHERE c.id=$c AND NOT EXISTS(SELECT 1 FROM conversation_deletion_fence d
+                                            WHERE d.conversation_id=c.id);
                 """;
             check.Parameters.AddWithValue("$c", conversationId);
             var value = await check.ExecuteScalarAsync(token);
-            var current = value is null or DBNull ? 0L : Convert.ToInt64(value);
+            if (value is null or DBNull)
+                return new DeliveryPermission(false, turn, 0, conversationId, fenceEpoch, source, commitToken,
+                    "conversation_deleted");
+            var current = Convert.ToInt64(value);
             if (current != fenceEpoch)
             {
-                await transaction.RollbackAsync(token);
                 return new DeliveryPermission(false, turn, 0, conversationId, fenceEpoch, source, commitToken,
                     "epoch_mismatch");
             }
+        }
+
+        if (memoryInputIds is { Count: > 0 } && memoryScope is null)
+            throw new ArgumentException("Real input IDs require an explicit memory scope.", nameof(memoryScope));
+
+        if (memoryRevision is not null)
+        {
+            if (memoryScope is null) throw new ArgumentException("A memory revision requires a scope.", nameof(memoryScope));
+            await using var check = connection.CreateCommand();
+            check.Transaction = transaction;
+            check.CommandText = "SELECT COALESCE((SELECT epoch FROM memory_scopes WHERE scope_key=$s),0)";
+            check.Parameters.AddWithValue("$s", memoryScope.Key);
+            if (Convert.ToInt64(await check.ExecuteScalarAsync(token)) != memoryRevision)
+                return new DeliveryPermission(false, turn, 0, conversationId, fenceEpoch, source, commitToken,
+                    "memory_context_changed");
         }
 
         long planId;
@@ -174,7 +215,9 @@ public sealed partial class MemoryDatabase
             item.Parameters.AddWithValue("$sticker", (object?)message.StickerId ?? DBNull.Value);
             await item.ExecuteNonQueryAsync(token);
         }
-        await transaction.CommitAsync(token);
+        if (source == MessageSources.ModelReply && memoryScope is not null && memoryInputIds is { Count: > 0 })
+            await SqliteMemoryRepository.RegisterRuntimePlanAsync(connection, transaction, planId,
+                conversationId, memoryScope, memoryInputIds, token);
         return new DeliveryPermission(true, turn, planId, conversationId, fenceEpoch, source, commitToken);
     }
 
@@ -187,6 +230,23 @@ public sealed partial class MemoryDatabase
     {
         await using var connection = await OpenAsync(token);
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(token);
+        var messageId = await CommitRuntimeBubbleInTransactionAsync(connection, transaction, permission,
+            sequence, message, token);
+        if (messageId is not null) await transaction.CommitAsync(token);
+        else await transaction.RollbackAsync(token);
+        return messageId;
+    }
+
+    /// <summary>Insert actual history and memory delivery evidence in the caller's
+    /// transaction, so a narrative outbox terminal state can share the same commit.
+    /// Rejection returns null without committing or rolling back the transaction.</summary>
+    public async Task<long?> CommitRuntimeBubbleInTransactionAsync(SqliteConnection connection,
+        SqliteTransaction transaction, DeliveryPermission permission, int sequence,
+        RuntimePlannedMessage message, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(transaction);
+        if (transaction.Connection != connection) throw new ArgumentException("Transaction connection mismatch.");
         var deliveredAt = DateTimeOffset.UtcNow;
         await using (var guard = connection.CreateCommand())
         {
@@ -196,9 +256,15 @@ public sealed partial class MemoryDatabase
                 WHERE reply_plan_id=$p AND sequence=$s AND state='pending'
                   AND NOT EXISTS(SELECT 1 FROM planned_messages earlier
                                  WHERE earlier.reply_plan_id=$p AND earlier.sequence<$s AND earlier.state!='delivered')
+                  AND NOT EXISTS(SELECT 1 FROM memory_turn_sources s JOIN memory_scopes m ON m.scope_key=s.scope_key
+                                 WHERE s.plan_id=$p AND s.epoch<>m.epoch)
                   AND EXISTS(SELECT 1 FROM reply_plans r JOIN conversation_runtime rtm ON rtm.conversation_id=r.conversation_id
+                             JOIN conversations c ON c.id=r.conversation_id
                              WHERE r.id=$p AND r.status='open' AND rtm.epoch=$epoch AND r.fence_epoch=$epoch
-                               AND r.conversation_id=$conversation AND r.turn_id=$turn AND r.generation_id=$generation);
+                               AND r.conversation_id=$conversation AND r.turn_id=$turn AND r.generation_id=$generation
+                               AND r.source=$source
+                               AND NOT EXISTS(SELECT 1 FROM conversation_deletion_fence d
+                                              WHERE d.conversation_id=r.conversation_id));
                 """;
             guard.Parameters.AddWithValue("$at", deliveredAt.ToString("O"));
             guard.Parameters.AddWithValue("$p", permission.PlanId);
@@ -207,9 +273,9 @@ public sealed partial class MemoryDatabase
             guard.Parameters.AddWithValue("$conversation", permission.ConversationId);
             guard.Parameters.AddWithValue("$turn", permission.Identity.TurnId);
             guard.Parameters.AddWithValue("$generation", permission.Identity.GenerationId);
+            guard.Parameters.AddWithValue("$source", permission.Source);
             if (await guard.ExecuteNonQueryAsync(token) != 1)
             {
-                await transaction.RollbackAsync(token);
                 return null;
             }
         }
@@ -244,7 +310,9 @@ public sealed partial class MemoryDatabase
             finish.Parameters.AddWithValue("$at", deliveredAt.ToString("O"));
             await finish.ExecuteNonQueryAsync(token);
         }
-        await transaction.CommitAsync(token);
+        if (permission.Source == MessageSources.ModelReply)
+            await SqliteMemoryRepository.RecordDeliveryAsync(connection, transaction,
+                permission.PlanId, messageId, token);
         return messageId;
     }
 

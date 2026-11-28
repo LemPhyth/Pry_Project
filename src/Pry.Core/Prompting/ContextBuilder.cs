@@ -161,7 +161,10 @@ public sealed class ContextBuilder(IMemoryRepository repository, ITokenEstimator
             try
             {
                 var revision = await repository.RevisionAsync(request.Scope, token);
-                var fresh = (await repository.ListAsync(request.Scope, token)).Where(x => x.Status == "active" && x.Confidence >= .5)
+                var selected = repository is IBoundedMemoryRepository bounded
+                    ? await bounded.GetByIdsAsync(request.Scope, request.Memory.Hits.Take(6).Select(x => x.Memory.Record.Id).ToArray(), token)
+                    : await repository.ListAsync(request.Scope, token);
+                var fresh = selected.Where(x => x.Status == "active" && x.Confidence >= .5)
                     .ToDictionary(x => x.Record.Id);
                 if (revision != await repository.RevisionAsync(request.Scope, token))
                 {

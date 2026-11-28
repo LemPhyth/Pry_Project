@@ -140,8 +140,12 @@ public sealed class NarrativeContextCompiler(ITokenEstimator? estimator = null)
         }
 
         // U3 当前状态（对齐 :144）。
-        used = AddSection(segments, request, "State", "src/Pry.Core/Prompting/ContextBuilder.cs:144",
-            "currentSceneEvidence", payloads.State, payloads.StateSourceRef, budget.StateTokens, used, total);
+        if (payloads.ContinuityUnits.Count > 0)
+            used = AddUnitRun(segments, request, "State", "src/Pry.Core/Prompting/ContextBuilder.cs:144",
+                "currentSceneEvidence", payloads.ContinuityUnits, budget.StateTokens, used, total).UsedAfter;
+        else
+            used = AddSection(segments, request, "State", "src/Pry.Core/Prompting/ContextBuilder.cs:144",
+                "currentSceneEvidence", payloads.State, payloads.StateSourceRef, budget.StateTokens, used, total);
 
         // U4 近期原文：按来源完整单元从最新往回收，预算见底即停（对齐 :145-155）。
         var recentRun = AddUnitRun(segments, request, "RecentMessages",
@@ -169,7 +173,8 @@ public sealed class NarrativeContextCompiler(ITokenEstimator? estimator = null)
         var assembly = new NarrativeContextAssembly
         {
             InstanceId = request.InstanceId, ConversationId = request.ConversationId, BatchId = request.BatchId,
-            Trigger = request.Trigger, Segments = segments, ContextTokens = budget.ContextTokens,
+            Trigger = request.Trigger, Segments = segments, CurrentEventText = payloads.CurrentEvent.Content,
+            ContextTokens = budget.ContextTokens,
             OutputReservationTokens = budget.OutputTokens, SafetyTokens = budget.SafetyTokens,
             InputBudgetTokens = (int)total, InputEstimateTokens = used,
         };
@@ -371,6 +376,7 @@ public sealed record NarrativeContextPayloads
 
     // U3 当前处境。
     public string State { get; init; } = "";
+    public IReadOnlyList<NarrativeContextUnit> ContinuityUnits { get; init; } = [];
 
     // U4/U5 完整单元序列（调用方按"最新在前"给出，装配器从前往后收）。
     public IReadOnlyList<NarrativeContextUnit> RecentMessages { get; init; } = [];
@@ -420,6 +426,8 @@ public sealed record NarrativeContextAssembly
     public required string BatchId { get; init; }
     public required NarrativeTriggerKind Trigger { get; init; }
     public required IReadOnlyList<NarrativeContextSegment> Segments { get; init; }
+    /// <summary>Already budgeted with the mandatory prelude, emitted as the final user message, not a system rule.</summary>
+    public string CurrentEventText { get; init; } = "";
     public required int ContextTokens { get; init; }
     public required int OutputReservationTokens { get; init; }
     public required int SafetyTokens { get; init; }

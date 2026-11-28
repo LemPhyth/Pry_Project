@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Pry.Core.Memory;
 
 namespace Pry.Core.Backup;
@@ -18,15 +19,27 @@ public sealed class DataRestoreService(IBackupFileCopier? copier = null)
 {
     private readonly IBackupFileCopier _copier = copier ?? new DiskBackupFileCopier();
 
-    public async Task<RestoreResult> RestoreAsync(string bundlePath, string targetDataDirectory,
+    public Task<RestoreResult> RestoreAsync(string bundlePath, string targetDataDirectory,
         CancellationToken cancellationToken = default)
+        => RestoreCoreAsync(bundlePath, targetDataDirectory, null, cancellationToken);
+
+    /// <summary>The caller explicitly supplies the newer database belonging to this snapshot's lineage.</summary>
+    public Task<RestoreResult> RestoreWithCurrentPrivacyAsync(string bundlePath, string targetDataDirectory,
+        string currentPrivacyDatabase, CancellationToken cancellationToken = default)
+        => RestoreCoreAsync(bundlePath, targetDataDirectory, Path.GetFullPath(currentPrivacyDatabase), cancellationToken);
+
+    private async Task<RestoreResult> RestoreCoreAsync(string bundlePath, string targetDataDirectory,
+        string? currentPrivacyDatabase, CancellationToken cancellationToken)
     {
         bundlePath = Path.GetFullPath(bundlePath);
         targetDataDirectory = Path.GetFullPath(targetDataDirectory);
         var manifest = await GuardTargetAndLoadManifestAsync(bundlePath, targetDataDirectory, cancellationToken);
+        if (currentPrivacyDatabase is not null)
+            await PrivacyRestoreGuard.ValidateSourceAsync(currentPrivacyDatabase, cancellationToken);
 
         // 第一步：恢复前逐文件核对（散列不符就不该有一个字节流向目标）。
         await DataBackupService.VerifyBundleAsync(bundlePath, cancellationToken);
+        await GuardSnapshotVersionsAsync(bundlePath, manifest, cancellationToken);
 
         var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(targetDataDirectory))!;
         Directory.CreateDirectory(parent);
@@ -46,7 +59,8 @@ public sealed class DataRestoreService(IBackupFileCopier? copier = null)
             if (manifest.Database is not null)
             {
                 restoredDatabase = Path.Combine(staging, BackupInclusionPolicy.DatabaseFileName);
-                await _copier.CopyAsync(Path.Combine(bundlePath, manifest.Database.RelativePath),
+                await _copier.CopyAsync(Path.Combine(bundlePath,
+                        BackupInclusionPolicy.NormalizeBundleRelativePath(manifest.Database.RelativePath)),
                     restoredDatabase, cancellationToken);
             }
             var report = await VerifyRestoredAsync(manifest, staging, restoredDatabase, cancellationToken);
@@ -54,12 +68,23 @@ public sealed class DataRestoreService(IBackupFileCopier? copier = null)
                 throw new BackupIntegrityException(
                     $"恢复核对未通过（{report.Failures.Count} 格）：{string.Join("；", report.Failures.Select(f => $"{f.Name} 期望 {f.Expected}，实测 {f.Actual}"))}。" +
                     "隔离目录未被写入，原目标保持 untouched。");
+            if (currentPrivacyDatabase is not null)
+            {
+                if (restoredDatabase is null) throw new RestoreTargetRejectedException("备份没有数据库，无法核对较新隐私账。");
+                await PrivacyRestoreGuard.MergeAsync(restoredDatabase, currentPrivacyDatabase, cancellationToken);
+            }
             // 最后一刻再查一次目标仍为空：与并发写者的竞争窗口必须收在改名之前。
             if (Directory.Exists(targetDataDirectory) && Directory.EnumerateFileSystemEntries(targetDataDirectory).Any())
                 throw new RestoreTargetRejectedException($"恢复目标 {targetDataDirectory} 在落地瞬间已有内容，拒绝覆盖。");
             if (Directory.Exists(targetDataDirectory)) Directory.Delete(targetDataDirectory);
             Directory.Move(staging, targetDataDirectory);
-            return new RestoreResult(targetDataDirectory, report);
+            return new RestoreResult(targetDataDirectory, report)
+            {
+                LaterPrivacyApplied = currentPrivacyDatabase is not null,
+                PrivacyBoundary = currentPrivacyDatabase is not null
+                    ? "已在验证原始快照后合并显式提供的较新隐私账；后台权限关闭，旧待办不重放。"
+                    : "仅包含快照时已知的删除与遗忘；未提供较新隐私账，不能证明备份后遗忘仍有效。"
+            };
         }
         catch
         {
@@ -95,6 +120,36 @@ public sealed class DataRestoreService(IBackupFileCopier? copier = null)
         return manifest;
     }
 
+    private static async Task GuardSnapshotVersionsAsync(string bundlePath, BackupBundleManifest manifest,
+        CancellationToken cancellationToken)
+    {
+        if (manifest.Database is null) return;
+        var path = Path.Combine(bundlePath,
+            BackupInclusionPolicy.NormalizeBundleRelativePath(manifest.Database.RelativePath));
+        var version = await SqliteBackupDiagnostics.ReadSchemaVersionAsync(path, cancellationToken);
+        if (version > MemoryDatabase.SchemaVersion)
+            throw new SchemaVersionTooNewException(MemoryDatabase.SchemaVersion, version, "恢复数据库快照")
+                { Context = "恢复" };
+        // The creator version describes the tool, not necessarily the database it
+        // copied. Mirror the live initializer's independent component gate, read-only,
+        // before creating staging or copying any bytes into the restore target.
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        await connection.OpenAsync(cancellationToken);
+        await using var component = connection.CreateCommand();
+        component.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='memory_schema'";
+        if (Convert.ToInt64(await component.ExecuteScalarAsync(cancellationToken)) == 0) return;
+        component.CommandText = "SELECT MAX(version) FROM memory_schema";
+        var value = await component.ExecuteScalarAsync(cancellationToken);
+        if (value is not null and not DBNull)
+        {
+            var componentVersion = Convert.ToInt32(value);
+            if (componentVersion is < 1 or > 2) throw new MemoryComponentSchemaRejectedException(componentVersion);
+        }
+    }
+
     private async Task<RestoreVerificationReport> VerifyRestoredAsync(BackupBundleManifest manifest, string staging,
         string? restoredDatabase, CancellationToken cancellationToken)
     {
@@ -116,6 +171,15 @@ public sealed class DataRestoreService(IBackupFileCopier? copier = null)
             return new RestoreVerificationReport(items);
         }
         var expected = manifest.Database.Fingerprint;
+        var (databaseSha, databaseLength) = await _copier.HashFileAsync(restoredDatabase!, cancellationToken);
+        var databaseBytesMatch = databaseLength == manifest.Database.LengthBytes &&
+            string.Equals(databaseSha, manifest.Database.Sha256, StringComparison.OrdinalIgnoreCase);
+        items.Add(new RestoreCheckItem("数据库快照散列与长度",
+            $"{Short(manifest.Database.Sha256)}/{manifest.Database.LengthBytes}B",
+            $"{Short(databaseSha)}/{databaseLength}B", databaseBytesMatch));
+        // A valid SQLite file can still contain altered body text. Recheck the actual
+        // copied bytes before publishing; counts/IDs/integrity alone cannot prove this.
+        if (!databaseBytesMatch) return new RestoreVerificationReport(items);
         var (ok, report) = await SqliteBackupDiagnostics.IntegrityCheckAsync(restoredDatabase!, cancellationToken);
         items.Add(new RestoreCheckItem("完整性:integrity_check", manifest.Database.IntegrityCheck, report, ok));
         var actual = await SqliteBackupDiagnostics.CaptureFingerprintAsync(restoredDatabase!, cancellationToken);

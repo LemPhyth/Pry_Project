@@ -7,6 +7,7 @@ namespace Pry.Contracts;
 /// </summary>
 public sealed record ConversationRuntimeStateResponse
 {
+    public string ReplyEngine { get; init; } = "legacy";
     public required string ConversationId { get; init; }
     /// <summary>会话绑定的角色；主动消息等系统会话可能为空。</summary>
     public string? CharacterId { get; init; }

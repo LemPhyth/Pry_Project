@@ -183,7 +183,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
                 : null;
             var effects = new EffectQueue();
             Transition transition;
-            lock (_sync) transition = ApplyLocked(runtimeEvent, effects, _lifetime.Token);
+            lock (_sync) transition = ApplyLocked(runtimeEvent, effects, _lifetime.Token, messageId);
             await effects.FlushAsync();
             return new RuntimeReceipt(transition.RevisionBefore, transition.RevisionAfter, Phase, runtimeEvent.Kind,
                 transition.Action, messageId, transition.Turn);
@@ -242,7 +242,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
 
     #region 状态迁移
 
-    private Transition ApplyLocked(RuntimeEvent ev, EffectQueue effects, CancellationToken token)
+    private Transition ApplyLocked(RuntimeEvent ev, EffectQueue effects, CancellationToken token, long? messageId = null)
     {
         var revisionBefore = _revision;
         var at = ev.OccurredAt;
@@ -258,7 +258,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
             // 挂起期间用户消息仍然落库，但不形成 Turn、不投递。
             if (ev.Kind == RuntimeEventKind.UserInput && ev.Input is { } held)
             {
-                _buffer.Add(held, at, ev.ForceTurn);
+                _buffer.Add(held, at, ev.ForceTurn, messageId);
                 _lastUserActivity = at;
                 action = "held_suspended";
             }
@@ -274,7 +274,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
                 var input = ev.Input ?? new RuntimeUserInput("");
                 _lastUserActivity = at;
                 _consecutiveCharacterTurns = 0;
-                action = ApplyUserInputLocked(input, ev.ForceTurn, at, returnedFromIdle, effects, token);
+                action = ApplyUserInputLocked(input, ev.ForceTurn, at, returnedFromIdle, effects, token, messageId);
                 break;
             }
             case RuntimeEventKind.TypingStarted:
@@ -352,7 +352,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
     }
 
     private string ApplyUserInputLocked(RuntimeUserInput input, bool forceTurn, DateTimeOffset at,
-        bool returnedFromIdle, EffectQueue effects, CancellationToken token)
+        bool returnedFromIdle, EffectQueue effects, CancellationToken token, long? messageId)
     {
         var state = SnapshotLocked();
         var decision = _active is null && state.DeliveringTurn is { } proactiveTurn
@@ -381,7 +381,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
         }
 
         // 无论是否作废了旧轮次，这条输入都必须进入缓冲：用户说过的话不会凭空消失。
-        var buffered = _buffer.Add(input, at, forceTurn);
+        var buffered = _buffer.Add(input, at, forceTurn, messageId);
         _conversationProgress++;
         NoteExternalArrivalLocked(at);
         if (decision.Disposition is InterruptionDisposition.MergeIntoCurrentBuffer or InterruptionDisposition.ContinueDelivery)
@@ -624,6 +624,17 @@ public sealed class ConversationRuntime : IAsyncDisposable
             return;
         }
         if (_active is not null) return;
+        // Buffer starvation/Immediate can make Assess complete while typing is still leased.
+        // ReplyGate would then defer and requeue the same input repeatedly. Wait at the
+        // same typing boundary before allocating a turn, without weakening the reply gate.
+        if (_buffer.IsTypingAt(at))
+        {
+            SetPhaseLocked(RuntimePhase.WaitingForTurn, "user_typing");
+            var remaining = _buffer.TypingStartedAt!.Value
+                + TimeSpan.FromMilliseconds(_settings.TypingHoldMs) - at;
+            ArmWakeupLocked(at, remaining);
+            return;
+        }
         if (_deferredUntil is { } retryAt && at < retryAt)
         {
             ArmWakeupLocked(at, retryAt - at);
@@ -748,6 +759,14 @@ public sealed class ConversationRuntime : IAsyncDisposable
             }
             if (plan.IsSilent)
             {
+                var silentCommit = await _store.PrepareResponseAsync(ConversationId, turn.Identity,
+                    turn.Identity.FencedRevision, plan, turn.Cancellation.Token);
+                if (!silentCommit.Approved)
+                {
+                    CloseTurnLocked(turn, RuntimeTurnOutcome.FencedOut, silentCommit.Reason ?? "stale_silence",
+                        effects, outerToken, 0);
+                    return;
+                }
                 CloseTurnLocked(turn, RuntimeTurnOutcome.DoNothing, plan.DoNothingReason ?? "silent_plan", effects,
                     outerToken);
                 return;
@@ -801,10 +820,17 @@ public sealed class ConversationRuntime : IAsyncDisposable
         }
         finally
         {
-            await FlushQuietlyAsync(effects);
-            lock (_sync) SettleAfterTurnLocked();
-            await FlushQuietlyAsync(effects);
-            EndWork();
+            try
+            {
+                await FlushQuietlyAsync(effects);
+                lock (_sync) SettleAfterTurnLocked();
+                await FlushQuietlyAsync(effects);
+            }
+            finally
+            {
+                try { await _composer.CompleteAsync(ConversationId, turn.Identity); }
+                finally { EndWork(); }
+            }
         }
     }
 
@@ -812,8 +838,8 @@ public sealed class ConversationRuntime : IAsyncDisposable
     private async Task<bool> DeliverAsync(TurnExecution turn, ResponsePlan plan, bool resumedAfterInterruption,
         EffectQueue effects, CancellationToken token)
     {
-        var permission = await _store.RequestDeliveryAsync(ConversationId, turn.Identity,
-            turn.Identity.FencedRevision, plan.Messages, plan.Source, plan.CommitToken, token);
+        var permission = await _store.PrepareResponseAsync(ConversationId, turn.Identity,
+            turn.Identity.FencedRevision, plan, token);
         if (!permission.Approved)
         {
             TraceLocked(RuntimeTraceKind.Fence, "delivery_refused_by_store", null, turn.Identity,
@@ -991,6 +1017,49 @@ public sealed class ConversationRuntime : IAsyncDisposable
 
     #region 主动消息：同一套审核与投递通道
 
+    public async Task<ProactiveCandidate?> TryCaptureProactiveAsync(string candidateId, DateTimeOffset expiresAt,
+        bool worldOnly = false, CancellationToken token = default)
+    {
+        await _eventGate.WaitAsync(token);
+        try
+        {
+            lock (_sync)
+            {
+                var now = Now();
+                if (_disposed || expiresAt <= now || _phase == RuntimePhase.Suspended || _active is not null
+                    || _buffer.Count > 0 || _buffer.IsTypingAt(now) || _delivery.PendingCount > 0) return null;
+                return new ProactiveCandidate(candidateId, ConversationId, CharacterInstanceId,
+                    worldOnly ? "scene_evaluation" : "due_intent", NewTurnIdentityLocked(), _conversationProgress,
+                    now, expiresAt, ResponsePlan.Nothing("generation_pending"), candidateId);
+            }
+        }
+        finally { _eventGate.Release(); }
+    }
+
+    public async Task<DeliveryPermission> CommitProactiveWorldAsync(ProactiveCandidate candidate,
+        Func<CancellationToken, Task<DeliveryPermission>> commit, CancellationToken token = default)
+    {
+        await _eventGate.WaitAsync(token);
+        BeginWork();
+        try
+        {
+            lock (_sync)
+            {
+                var review = EvaluateProactiveLocked(candidate, Now(), allowWorldOnly: true);
+                if (review.Disposition != ProactiveDisposition.Deferred)
+                    return new DeliveryPermission(false, candidate.CapturedIdentity, 0, ConversationId, _epoch,
+                        candidate.Plan.Source, candidate.Plan.CommitToken, review.Reason);
+                if (!candidate.Plan.IsSilent)
+                    return new DeliveryPermission(false, candidate.CapturedIdentity, 0, ConversationId, _epoch,
+                        candidate.Plan.Source, candidate.Plan.CommitToken, "world_only_has_output");
+            }
+            // User events use the same event gate. A new input cannot race this short durable commit.
+            token.ThrowIfCancellationRequested();
+            return await commit(token);
+        }
+        finally { EndWork(); _eventGate.Release(); }
+    }
+
     /// <summary>
     /// 发送前审核。用户正在输入、有待投递输出、有进行中的 Turn、候选已过期或上下文 epoch 已推进，
     /// 一律拒绝。主动消息不得插进 Pry 自己的回复流，也不得带着过时上下文复活。
@@ -1049,7 +1118,8 @@ public sealed class ConversationRuntime : IAsyncDisposable
         if (!review.Approved)
             return new DeliveryReport(candidate.CapturedIdentity, candidate.Plan.Messages.Count, 0,
                 candidate.Plan.Messages.Count, review.Reason);
-        var plan = candidate.Plan with { ProactiveOrigin = true, CommitToken = candidate.AttemptToken ?? candidate.CandidateId };
+        var plan = candidate.Plan with { ProactiveOrigin = true,
+            CommitToken = candidate.Plan.Narrative is null ? candidate.AttemptToken ?? candidate.CandidateId : candidate.Plan.CommitToken };
         var planned = plan.Messages.Count;
         lock (_sync)
         {
@@ -1061,8 +1131,8 @@ public sealed class ConversationRuntime : IAsyncDisposable
 
         TurnIdentity deliveryIdentity;
         lock (_sync) deliveryIdentity = NewTurnIdentityLocked();
-        var permission = await _store.RequestDeliveryAsync(ConversationId, deliveryIdentity, candidate.CapturedIdentity.FencedRevision,
-            plan.Messages, plan.Source, plan.CommitToken, cancellationToken);
+        var permission = await _store.PrepareResponseAsync(ConversationId, deliveryIdentity,
+            candidate.CapturedIdentity.FencedRevision, plan, cancellationToken);
         if (!permission.Approved)
             return new DeliveryReport(candidate.CapturedIdentity, planned, 0, planned,
                 permission.Reason ?? "refused_by_store_fence");
@@ -1107,7 +1177,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
     }
 
 
-    private ProactiveReview EvaluateProactiveLocked(ProactiveCandidate candidate, DateTimeOffset at)
+    private ProactiveReview EvaluateProactiveLocked(ProactiveCandidate candidate, DateTimeOffset at, bool allowWorldOnly = false)
     {
         if (_disposed) return new ProactiveReview(ProactiveDisposition.RejectedRuntimeUnavailable, "runtime_disposed", at, _revision);
         if (candidate.Expired(at)) return Reject(ProactiveDisposition.RejectedExpired, "candidate_expired", at);
@@ -1121,7 +1191,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
         if (_buffer.Count > 0 || _buffer.IsTypingAt(at)) return Reject(ProactiveDisposition.RejectedUserActive, "user_is_active", at);
         if (_active is not null || _delivery.PendingCount > 0)
             return Reject(ProactiveDisposition.RejectedTurnBusy, "output_in_progress", at);
-        if (candidate.Plan.IsSilent) return Reject(ProactiveDisposition.RejectedPolicy, "candidate_is_silent", at);
+        if (candidate.Plan.IsSilent && !allowWorldOnly) return Reject(ProactiveDisposition.RejectedPolicy, "candidate_is_silent", at);
         return new ProactiveReview(ProactiveDisposition.Deferred, "awaiting_policy", at, _revision);
     }
 

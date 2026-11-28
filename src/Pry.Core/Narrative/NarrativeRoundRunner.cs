@@ -37,7 +37,7 @@ public sealed record NarrativeRoundResult
     /// <summary>延迟分支登记的意图。即时与沉默分支下必须为空。</summary>
     public IReadOnlyList<NarrativeIntent> RegisteredIntents { get; init; } = [];
 
-    /// <summary>本轮真正进入投递账本（＝真实历史形状）的段。沉默与延迟必须为空。</summary>
+    /// <summary>校验后的待投递段。生产宿主仍须原子提交并实际送达，才构成真实消息历史；沉默与延迟为空。</summary>
     public IReadOnlyList<DeliverySegment> HistoryEntries { get; init; } = [];
 
     public string? Detail { get; init; }
@@ -62,14 +62,25 @@ public sealed record NarrativeRoundResult
 /// ③ 沉默不产生助手消息，延迟只登记 <see cref="NarrativeIntent"/>，真实历史一律经既有
 ///    <see cref="DeliveryLedger"/> 的判定才计入——本类不自己实现"正文是否来自原文"。
 ///
-/// 本类不接生产库、不接 API/Client、不碰真实模型；投递账本与写者身份由调用方注入。
+/// 本类不直接接生产库或 API/Client；模型端口和写者由宿主注入。生产构造器只准备提案，
+/// 持久提交与投递由宿主执行；原型构造器保留既有内存账本验证。
 /// </summary>
 public sealed class NarrativeRoundRunner
 {
     private readonly INarrator _narrator;
     private readonly NarrativeContextCompiler _compiler;
-    private readonly DeliveryLedger _history;
+    private readonly DeliveryLedger? _history;
     private readonly string _writerId;
+
+    /// <summary>Production proposal preparation. The durable store owns commit and sending permission.</summary>
+    public NarrativeRoundRunner(INarrator narrator, string writerId, ITokenEstimator? estimator = null)
+    {
+        ArgumentNullException.ThrowIfNull(narrator);
+        NarrativeGuard.RequireText(writerId, nameof(writerId), NarrativeContractReason.OwnershipNotHeld);
+        _narrator = narrator;
+        _writerId = writerId;
+        _compiler = new NarrativeContextCompiler(estimator);
+    }
 
     public NarrativeRoundRunner(INarrator narrator, DeliveryLedger history, string writerId,
         ITokenEstimator? estimator = null)
@@ -181,7 +192,7 @@ public sealed class NarrativeRoundRunner
         NarratorCallBudget budget, DateTimeOffset now)
     {
         var commit = BuildCommit(draft, request, now, _writerId);
-        _history.RegisterAppliedCommit(commit, request.MaxOutboundSegments);
+        _history?.RegisterAppliedCommit(commit, request.MaxOutboundSegments);
 
         var appended = new List<DeliverySegment>();
         var refusals = new List<ContractRejection>();
@@ -199,6 +210,11 @@ public sealed class NarrativeRoundRunner
                     State = DeliverySegmentState.Pending, Text = parts[i],
                     OwnershipEpoch = commit.OwnershipEpoch,
                 };
+                if (_history is null)
+                {
+                    appended.Add(segment);
+                    continue;
+                }
                 var outcome = _history.TryAppend(segment, _writerId);
                 if (outcome.Accepted && outcome.Segment is not null)
                 {
@@ -257,7 +273,7 @@ public sealed class NarrativeRoundRunner
         return null;
     }
 
-    internal static NarrativeCommit BuildCommit(NarrativeDraft draft, NarrativeRequest request, DateTimeOffset now,
+    public static NarrativeCommit BuildCommit(NarrativeDraft draft, NarrativeRequest request, DateTimeOffset now,
         string writerId)
     {
         var commitId = "commit-" + draft.ProposalId;
@@ -265,17 +281,22 @@ public sealed class NarrativeRoundRunner
             .Where(i => i.Seq > request.ProcessedThroughAtIssue.Seq && i.Seq <= draft.ProcessedThrough.Seq)
             .Select(i => i.Seq)
             .ToArray();
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\u241f',
+        var hashInput = string.Join('\u241f',
             [commitId, draft.InstanceId.Value, draft.ConversationId, draft.BatchId, draft.NarrativeProse,
                 draft.ProcessedThrough.ToString(), string.Join(",", draft.PerceivedInputRefs.Refs.Select(r => r.Seq)),
                 string.Join(",", draft.Actions.Select(a => a.ActionId + ":" + (int)a.Mode)),
-                string.Join(",", draft.Intents.Select(i => i.IntentId))])))).ToLowerInvariant();
+                string.Join(",", draft.Intents.Select(i => i.IntentId))]);
+        // Preserve the v1 digest contract; v2 binds the entire normalized proposal, not just IDs.
+        if (draft.Continuity is { ProposalVersion: 2 })
+            hashInput += "\u241fv2\u241f" + System.Text.Json.JsonSerializer.Serialize(new
+                { draft.Actions, draft.Intents, draft.KnowledgeCandidates, draft.Continuity });
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hashInput))).ToLowerInvariant();
 
         return new NarrativeCommit
         {
             CommitId = commitId, InstanceId = draft.InstanceId, ConversationId = draft.ConversationId,
             BatchId = draft.BatchId, NarrativeProse = draft.NarrativeProse, Actions = draft.Actions,
-            Intents = draft.Intents, KnowledgeCandidates = draft.KnowledgeCandidates,
+            Intents = draft.Intents, KnowledgeCandidates = draft.KnowledgeCandidates, Continuity = draft.Continuity,
             ProcessedThrough = draft.ProcessedThrough, PerceivedInputRefs = draft.PerceivedInputRefs,
             ExpectedStoryVersion = draft.StoryVersionBase, DeletionEpoch = request.DeletionEpoch,
             OwnershipEpoch = draft.OwnershipEpoch, ContentHash = hash, CommittedByWriter = writerId,

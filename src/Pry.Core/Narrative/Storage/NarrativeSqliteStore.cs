@@ -14,7 +14,7 @@ namespace Pry.Core.Narrative.Storage;
 /// （行号出处见报告 §一），但每一项判据都从库里的行读出来，重启连接后判定结果不变：
 /// 不在内存里假装校验，也不允许拒绝路径落半个字节。
 /// </summary>
-public sealed class NarrativeSqliteStore(string databasePath) : IDisposable
+public sealed partial class NarrativeSqliteStore(string databasePath) : IDisposable
 {
     private readonly string _connectionString = new SqliteConnectionStringBuilder
     {
@@ -38,7 +38,11 @@ public sealed class NarrativeSqliteStore(string databasePath) : IDisposable
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
+        _connection?.Dispose();
+        _connection=null;
         var connection = new SqliteConnection(_connectionString);
+        try
+        {
         await connection.OpenAsync(cancellationToken);
         var versionBefore = await ReadSchemaVersionAsync(connection, cancellationToken);
         // 高版本保护必须先于任何写入：第一批语句里的 PRAGMA journal_mode=WAL 本身就是写
@@ -58,6 +62,12 @@ public sealed class NarrativeSqliteStore(string databasePath) : IDisposable
         await MemorySchemaMigrator.RunAsync(connection, versionBefore, NarrativeStorageSchema.BuildSteps(),
             cancellationToken);
         _connection = connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
     }
 
     public void Dispose() => _connection?.Dispose();
@@ -388,7 +398,8 @@ public sealed class NarrativeSqliteStore(string databasePath) : IDisposable
     /// 拒绝路径不落任何字节。
     /// </summary>
     public async Task<ConditionalCommitOutcome> TryCommitAtomicAsync(NarrativeRequest request, NarrativeCommit commit,
-        IReadOnlyList<DeliverySegment>? pendingSegments = null, CancellationToken cancellationToken = default)
+        IReadOnlyList<DeliverySegment>? pendingSegments = null, CancellationToken cancellationToken = default,
+        Func<SqliteConnection, SqliteTransaction, CancellationToken, Task>? beforeCommit = null)
     {
         EnsureReady();
         ArgumentNullException.ThrowIfNull(request);
@@ -459,14 +470,17 @@ public sealed class NarrativeSqliteStore(string databasePath) : IDisposable
                 state);
         }
 
-        if (!commit.ProcessedThrough.AdvancesPast(state.ProcessedThrough))
+        var unchangedForBackground = request.IsInputFreeAdvance
+            && request.ProcessedThroughAtIssue == state.ProcessedThrough
+            && commit.ProcessedThrough == state.ProcessedThrough;
+        if (!unchangedForBackground && !commit.ProcessedThrough.AdvancesPast(state.ProcessedThrough))
         {
             return ConditionalCommitOutcome.No(NarrativeContractReason.WatermarkNotAdvancing,
                 $"消费水位停留在 {state.ProcessedThrough.Seq}，提交声称 {commit.ProcessedThrough.Seq}："
                 + "水位不前进的提交等于重复消费。", state);
         }
 
-        if (!commit.ProcessedThrough.WithinBatch(request.BatchHighestSeq))
+        if (!commit.ProcessedThrough.WithinBatch(request.ConsumptionUpperBound))
         {
             return ConditionalCommitOutcome.No(NarrativeContractReason.ProcessedBeyondBatch,
                 $"提交把水位报到 {commit.ProcessedThrough.Seq}，而宿主签发的批次上界是 {request.BatchHighestSeq}。",
@@ -550,6 +564,14 @@ public sealed class NarrativeSqliteStore(string databasePath) : IDisposable
             await receipt.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        foreach(var input in request.Inputs.Where(x => bound.ConsumedInputSeqs.Contains(x.Seq)))
+        {
+            await using var source=Command("INSERT INTO narrative_input_messages VALUES($commit,$seq,$message,$conversation)",transaction);
+            source.Parameters.AddWithValue("$commit",bound.CommitId);source.Parameters.AddWithValue("$seq",input.Seq);
+            source.Parameters.AddWithValue("$message",input.MessageId);source.Parameters.AddWithValue("$conversation",input.ConversationId);
+            await source.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         var applied = state with
         {
             StoryVersion = state.StoryVersion + 1,
@@ -618,6 +640,8 @@ public sealed class NarrativeSqliteStore(string databasePath) : IDisposable
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        if (beforeCommit is not null)
+            await beforeCommit(_connection!, transaction, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return ConditionalCommitOutcome.Yes(bound, applied);
     }
