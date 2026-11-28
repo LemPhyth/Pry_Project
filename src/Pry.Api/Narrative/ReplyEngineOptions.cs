@@ -5,6 +5,7 @@ public sealed class ReplyEngineOptions(IConfiguration configuration)
     public string Mode { get; } = ReadMode(configuration);
     public bool IsNarrator => true;
     public int ProposalVersion { get; } = ReadProposalVersion(configuration);
+    public bool ExplicitProposalVersion { get; } = configuration.GetValue<int?>("Pry:NarrativeProposalVersion") is not null;
 
     private static int ReadProposalVersion(IConfiguration configuration)
     {

@@ -49,7 +49,7 @@ public static class NarrativeProseBinder
         }
 
         // Prefer exact speech-quote delimiters so repeated words in narration do not cause false ambiguity.
-        foreach (var (open, close) in new[] { ('「', '」'), ('“', '”') })
+        foreach (var (open, close) in new[] { ('「', '」'), ('『', '』'), ('“', '”'), ('"', '"'), ('‘', '’') })
         {
             var delimited = open + quotedText + close;
             var delimCount = 0;

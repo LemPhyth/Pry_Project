@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Pry.Api.Services;
 using Pry.Contracts;
@@ -72,7 +73,8 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         var nativeVision = hasImages && !usesVisionBridge && model.Profile.Capabilities.Vision;
         var queryText = due?.Topic ?? BuildTurnQueryText(turn, components.Stickers);
         var ownFactRecall = due is null && MemoryQueryService.IsExplicitOwnFactRecall(queryText);
-        var continuity = options.ProposalVersion == 2 ? await ReadContinuityAsync(character, instance.Value, token) : null;
+        var proposalVersion = ResolveProposalVersion(options, model.Profile, due);
+        var continuity = proposalVersion == 2 ? await ReadContinuityAsync(character, instance.Value, token) : null;
         var cognitions = continuity is null || ownFactRecall ? Array.Empty<Pry.Contracts.NarrativeCognitionResponse>()
             : (await database.ListNarrativeCognitionsAsync(instance.Value, null, null, 40, token)).Items;
         // A fallible character view or a past answer must not compete with user-source facts.
@@ -106,7 +108,7 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         var prior = await database.GetRecentMessagesAsync(turn.ConversationId, 40, token);
         var forgetBefore = await database.NarrativeForgetBoundaryAsync(character.Id, token);
         prior = prior.Where(x => x.Id > forgetBefore || ids.Contains(x.Id)).ToArray();
-        if (options.ProposalVersion == 2) prior = await database.EligibleNarrativeHistoryAsync(prior, token);
+        if (proposalVersion == 2) prior = await database.EligibleNarrativeHistoryAsync(prior, token);
         var memoryRevision = await database.LongTerm.RevisionAsync(MemoryScope.ForCharacter(character.Id), token);
         var scene = await store.ReadSceneAsync(instance, turn.ConversationId, token);
         var identity = new PromptBuilder().Build(new PromptContext(character, character.InitialState,
@@ -150,7 +152,7 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
                 + "不要声称已经发送或用户已回应；无外发资格时只推进自己的处境。";
         var payloads = new NarrativeContextPayloads
         {
-            Identity = identity, OutputRules = ModelNarrator.RulesForVersion(options.ProposalVersion)
+            Identity = identity, OutputRules = ModelNarrator.RulesForVersion(proposalVersion)
                 + (continuity is null ? "" : "\n角色信念可能错误，虚构不是用户事实；提议不是同意或已完成行为。近况和表达经验仅供参考，不覆盖Canon、当前更正或系统约束。")
                 + (worldOnly ? "\n宿主本轮禁止外发。只能mode=silence或deferred推进自身处境，不说话、不生成「」聊天原话、不假设已联系用户。" : ""),
             Budget = budget, MemoryExcerpts = memory,
@@ -165,8 +167,8 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
                 "message:" + x.Id, turn.ConversationId, x.Role + ": " + FormatHistoryMessage(x, components.Stickers))).ToArray()
         };
         using var invocation = callTracker?.Begin(new ApiCallIdentity(character.Id, turn.ConversationId,
-            due is null ? "foreground_chat" : options.ProposalVersion == 2 ? due.SourceKind == "scene" ? "background_scene" : "background_intent" : "background_followup", turn.Identity.TurnId, turn.Identity.GenerationId));
-        var runner = new NarrativeRoundRunner(new ModelNarrator(model, options.ProposalVersion), Writer);
+            due is null ? "foreground_chat" : proposalVersion == 2 ? due.SourceKind == "scene" ? "background_scene" : "background_intent" : "background_followup", turn.Identity.TurnId, turn.Identity.GenerationId));
+        var runner = new NarrativeRoundRunner(new ModelNarrator(model, proposalVersion), Writer);
         var round = await runner.RunAsync(request, payloads, TimeSpan.FromSeconds(120), turn.At, token);
         token.ThrowIfCancellationRequested();
         if (!round.Accepted || round.Draft is null)
@@ -439,6 +441,35 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         if (!string.IsNullOrWhiteSpace(message.ImagePath)) parts.Add("[图片]");
         if (!string.IsNullOrWhiteSpace(message.StickerId)) parts.Add(FormatSticker(message.StickerId, stickers));
         return parts.Count == 0 ? "" : string.Join(" ", parts);
+    }
+
+    private static readonly Regex CompactLocalSizePattern = new(
+        @"(?:^|[^0-9.])(?:0\.\d|[1-4](?:\.\d)?)b(?:[^a-z0-9]|$)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Compact local GGUF models (<=4B such as Qwen3-1.7B) achieve dramatically higher format reliability
+    /// with the 3-field mode-first v1 schema than the 7-field v2 continuity schema; remote APIs, >=5B local
+    /// models, scheduled due turns, and explicit configuration overrides stay on v2.
+    /// </summary>
+    public static int ResolveProposalVersion(ReplyEngineOptions options, ModelProfile profile,
+        ScheduledNarrativeIntent? due)
+    {
+        if (options.ExplicitProposalVersion || due is not null || options.ProposalVersion == 1)
+            return options.ProposalVersion;
+        return IsCompactLocalModel(profile) ? 1 : options.ProposalVersion;
+    }
+
+    public static bool IsCompactLocalModel(ModelProfile profile)
+    {
+        if (!string.Equals(profile.Provider, "local-llama", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return MatchesCompactSize(profile.Id)
+            || MatchesCompactSize(profile.ModelName)
+            || MatchesCompactSize(profile.ModelPath);
+
+        static bool MatchesCompactSize(string? text) =>
+            !string.IsNullOrWhiteSpace(text) && CompactLocalSizePattern.IsMatch(text);
     }
 
     private static string RoundFailureCode(NarrativeRoundResult round)

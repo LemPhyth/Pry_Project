@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Pry.Api.Narrative;
 using Pry.Core.Abstractions;
 using Pry.Core.Inference;
@@ -189,6 +190,57 @@ public sealed class ModelNarratorTests
         Assert.Equal("收到。", Assert.Single(draft.Actions).ProseQuote);
         Assert.Single(draft.PerceivedInputRefs.Refs);
         Assert.Empty(NarrativeDraftValidator.Validate(NarrativeContent.From(draft), call.Request));
+    }
+
+    [Theory]
+    [InlineData("她微笑着点点头：『今天过得怎么样？』", "今天过得怎么样？")]
+    [InlineData("她微笑着点点头：“今天过得怎么样？”", "今天过得怎么样？")]
+    [InlineData("她微笑着点点头：\"今天过得怎么样？\"", "今天过得怎么样？")]
+    [InlineData("她微笑着点点头：‘今天过得怎么样？’", "今天过得怎么样？")]
+    [InlineData("她轻声回应：今天辛苦啦，早点休息。", "今天辛苦啦，早点休息。")]
+    [InlineData("我理解你的感受，工作确实会让人疲惫，先歇一会儿吧。", "我理解你的感受，工作确实会让人疲惫，先歇一会儿吧。")]
+    public async Task Resilient_speech_boundary_binds_standard_quotes_and_colon_speech_verbatim(
+        string prose, string expectedReply)
+    {
+        var raw = JsonSerializer.Serialize(new { prose, mode = "immediate", perceivedSeqs = new[] { 7 } });
+        var call = CreateCall();
+        var result = await new ModelNarrator(new RecordingModel(raw)).ProposeAsync(call, TestContext.Current.CancellationToken);
+        var draft = Assert.IsType<NarrativeDraft>(result.Draft);
+        Assert.Equal(expectedReply, Assert.Single(draft.Actions).ProseQuote);
+        Assert.Empty(NarrativeDraftValidator.Validate(NarrativeContent.From(draft), call.Request));
+    }
+
+    [Theory]
+    [InlineData("她心想：今天好安静。")]
+    [InlineData("她轻轻放下茶杯，安静地看着窗外。")]
+    [InlineData("（轻轻叹了口气，没有说话）")]
+    [InlineData("我轻轻放下手中的笔，目光落在窗外。")]
+    public async Task Stage_directions_and_internal_thoughts_without_speech_remain_rejected(string prose)
+    {
+        var raw = JsonSerializer.Serialize(new { prose, mode = "immediate", perceivedSeqs = new[] { 7 } });
+        var result = await new ModelNarrator(new RecordingModel(raw)).ProposeAsync(CreateCall(), TestContext.Current.CancellationToken);
+        Assert.Equal(NarratorOutcomeKind.MalformedResponse, result.Kind);
+        Assert.Null(result.Draft);
+    }
+
+    [Fact]
+    public void Compact_local_models_use_mode_first_v1_by_default_while_cloud_and_larger_local_models_use_v2()
+    {
+        var defaultConfig = new ConfigurationBuilder().Build();
+        var defaultOptions = new ReplyEngineOptions(defaultConfig);
+        var explicitConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Pry:NarrativeProposalVersion"] = "2" })
+            .Build();
+        var explicitOptions = new ReplyEngineOptions(explicitConfig);
+
+        var local17b = new ModelProfile { Id = "qwen3-1.7b-local", DisplayName = "Qwen3 1.7B", Provider = "local-llama", ModelName = "qwen3-1.7b" };
+        var local9b = new ModelProfile { Id = "qwen3.5-9b-local", DisplayName = "Qwen3.5 9B", Provider = "local-llama", ModelName = "qwen3.5-9b" };
+        var remoteSmall = new ModelProfile { Id = "remote-3b", DisplayName = "Remote 3B", Provider = "openai-compatible", ModelName = "qwen-3b" };
+
+        Assert.Equal(1, NarrativeHost.ResolveProposalVersion(defaultOptions, local17b, due: null));
+        Assert.Equal(2, NarrativeHost.ResolveProposalVersion(defaultOptions, local9b, due: null));
+        Assert.Equal(2, NarrativeHost.ResolveProposalVersion(defaultOptions, remoteSmall, due: null));
+        Assert.Equal(2, NarrativeHost.ResolveProposalVersion(explicitOptions, local17b, due: null));
     }
 
     [Theory]
