@@ -22,6 +22,9 @@ public sealed class NarrativeContextCompiler(ITokenEstimator? estimator = null)
     /// </summary>
     public const int MessageFramingOverhead = 8;
 
+    /// <summary>每张原生多模态图片的保守预算估算，纳入统一预算不等式。</summary>
+    public const int ImageFramingOverhead = 256;
+
     /// <summary>盘上装配单元数＝8（报告 §一.2 的 U1–U8）。</summary>
     public const int SegmentCount = 8;
 
@@ -81,9 +84,12 @@ public sealed class NarrativeContextCompiler(ITokenEstimator? estimator = null)
                 "当前事件缺失或落在宿主签发会话之外：写作窗口没有可锚定的事件。");
         }
 
+        var imagePaths = payloads.ImagePaths.Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal).ToArray();
         var prelude = payloads.Identity + "\n" + payloads.OutputRules;
         var preludeCost = _tokens.Count(prelude) + MessageFramingOverhead
-            + _tokens.Count(payloads.CurrentEvent.Content) + MessageFramingOverhead;
+            + _tokens.Count(payloads.CurrentEvent.Content) + MessageFramingOverhead
+            + imagePaths.Length * ImageFramingOverhead;
         if (preludeCost > total)
         {
             return Fail(request, budget, segments, NarrativeCompileReason.MandatoryExceedsBudget,
@@ -174,6 +180,7 @@ public sealed class NarrativeContextCompiler(ITokenEstimator? estimator = null)
         {
             InstanceId = request.InstanceId, ConversationId = request.ConversationId, BatchId = request.BatchId,
             Trigger = request.Trigger, Segments = segments, CurrentEventText = payloads.CurrentEvent.Content,
+            ImagePaths = imagePaths,
             ContextTokens = budget.ContextTokens,
             OutputReservationTokens = budget.OutputTokens, SafetyTokens = budget.SafetyTokens,
             InputBudgetTokens = (int)total, InputEstimateTokens = used,
@@ -370,6 +377,8 @@ public sealed record NarrativeContextPayloads
     public required string Identity { get; init; }
     public required string OutputRules { get; init; }
     public required NarrativeContextUnit CurrentEvent { get; init; }
+    /// <summary>原生视觉模型附带的受管图片路径（预算计入必需前奏）。</summary>
+    public IReadOnlyList<string> ImagePaths { get; init; } = [];
 
     // U2 决策块。
     public string Advisory { get; init; } = "";
@@ -428,6 +437,8 @@ public sealed record NarrativeContextAssembly
     public required IReadOnlyList<NarrativeContextSegment> Segments { get; init; }
     /// <summary>Already budgeted with the mandatory prelude, emitted as the final user message, not a system rule.</summary>
     public string CurrentEventText { get; init; } = "";
+    /// <summary>Already budgeted native multimodal image paths attached to the current user event.</summary>
+    public IReadOnlyList<string> ImagePaths { get; init; } = [];
     public required int ContextTokens { get; init; }
     public required int OutputReservationTokens { get; init; }
     public required int SafetyTokens { get; init; }

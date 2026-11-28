@@ -92,7 +92,8 @@ public sealed class ModelNarrator(IChatModel model, int proposalVersion = 1) : I
         {
             var incoming = new ChatMessage(0, call.Request.ConversationId, ChatRole.User,
                 call.Assembly.CurrentEventText, call.Request.IssuedAtUtc);
-            await foreach (var chunk in _model.StreamAsync(prompt, [incoming], null,
+            var images = call.Assembly.ImagePaths.Count > 0 ? call.Assembly.ImagePaths : null;
+            await foreach (var chunk in _model.StreamAsync(prompt, [incoming], images,
                                new ChatRequestOptions(StructuredReplyPlan: false, MaxOutputTokens: outputCap,
                                    EnableThinking: false, StructuredNarrative: true)
                                    { NarrativeProposalVersion = _proposalVersion }, cancellationToken).WithCancellation(cancellationToken))
@@ -289,7 +290,7 @@ public sealed class ModelNarrator(IChatModel model, int proposalVersion = 1) : I
                     ActionId = proposalId + "-reply", TargetConversationId = request.ConversationId,
                     Mode = mode switch { "immediate" => CommunicationMode.Immediate, "deferred" => CommunicationMode.Deferred,
                         _ => CommunicationMode.Silence },
-                    ProseQuote = reply, PlannedSegmentCount = mode == "immediate" ? 1 : 0,
+                    ProseQuote = reply, PlannedSegmentCount = mode == "immediate" ? NarrativeRoundRunner.CountNaturalSegments(reply!, request.MaxOutboundSegments) : 0,
                     DeferredIntentId = mode == "deferred" ? intentions[0].IntentId : null,
                 }],
             };

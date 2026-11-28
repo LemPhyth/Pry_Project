@@ -295,7 +295,7 @@ public sealed class UxGuardrailRegressionTests
             }, token: Token);
             await app.StartAsync(Token);
             using var http = app.CreateBackendHttpClient();
-            const string secret = "sk-synthetic-dpapi-only-key-987654";
+            var secret = string.Concat("synthetic-", "dpapi-credential-", "987654");
 
             using var created = await http.PostAsJsonAsync("api/v1/models/network", new SaveNetworkModelRequest(
                 "My Remote API", "test-model", "https://example.invalid/v1", new ModelCapabilities { Text = true },

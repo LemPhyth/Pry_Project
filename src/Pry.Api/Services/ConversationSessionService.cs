@@ -36,7 +36,7 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
     public async Task<SubmitTurnResponse> SubmitAsync(string conversationId, SubmitTurnRequest request, CancellationToken token)
     {
         using var operation = operations is null ? null : await operations.EnterForegroundAsync(token, conversationId);
-        var content = ContractValidation.MessageContent(request.Content, requireText: request.StickerId is null);
+        var content = ContractValidation.MessageContent(request.Content, requireText: request.StickerId is null && request.AttachmentIds is not { Count: > 0 });
         var stickerId = ContractValidation.OptionalId(request.StickerId, "stickerId");
         var attachments = await media.ResolveAttachmentsAsync(request.AttachmentIds, token);
         var commandGate = GetCommandGate(conversationId);

@@ -200,7 +200,7 @@ public sealed class NarrativeRoundRunner
         {
             var binding = action.Binding!;
             var slice = commit.NarrativeProse.Substring(binding.ResolvedOffset!.Value, binding.QuotedText.Length);
-            var parts = SplitContiguous(slice, action.PlannedSegmentCount);
+            var parts = SplitNaturalContiguous(slice, action.PlannedSegmentCount);
             for (var i = 0; i < parts.Count; i++)
             {
                 var segment = new DeliverySegment
@@ -302,6 +302,76 @@ public sealed class NarrativeRoundRunner
             OwnershipEpoch = draft.OwnershipEpoch, ContentHash = hash, CommittedByWriter = writerId,
             CommittedAtUtc = now, ProposalId = draft.ProposalId, ConsumedInputSeqs = consumed,
         };
+    }
+
+    /// <summary>按自然句子/换行边界估算合适气泡数，保持每段非空且拼接逐字等于原切片。</summary>
+    public static int CountNaturalSegments(string slice, int maxSegments) =>
+        PlanNaturalSegments(slice, maxSegments).Count;
+
+    /// <summary>优先按自然句界切分；若调用方显式要求了固定段数且自然句界数不符，退回等长连续切片。</summary>
+    internal static IReadOnlyList<string> SplitNaturalContiguous(string slice, int parts)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(parts, 1);
+        if (parts == 1) return [slice];
+        var natural = PlanNaturalSegments(slice, parts);
+        return natural.Count == parts ? natural : SplitContiguous(slice, parts);
+    }
+
+    internal static IReadOnlyList<string> PlanNaturalSegments(string slice, int maxSegments)
+    {
+        if (maxSegments <= 1 || string.IsNullOrEmpty(slice) || slice.Length < 30) return [slice];
+
+        var rawPieces = new List<string>();
+        var start = 0;
+        var i = 0;
+        while (i < slice.Length)
+        {
+            var ch = slice[i];
+            if (ch is '。' or '！' or '？' or '!' or '?' or '…' or '\n')
+            {
+                var end = i + 1;
+                while (end < slice.Length && slice[end] is '。' or '！' or '？' or '!' or '?' or '…' or '”' or '’' or '」' or ')' or '）' or '~' or '～' or '\r' or '\n' or ' ')
+                    end++;
+                var piece = slice[start..end];
+                var remaining = slice[end..];
+                if (CountNonWhitespace(piece) >= 8 && CountNonWhitespace(remaining) >= 6)
+                {
+                    rawPieces.Add(piece);
+                    start = end;
+                }
+                i = end;
+                continue;
+            }
+            i++;
+        }
+        if (start < slice.Length) rawPieces.Add(slice[start..]);
+        if (rawPieces.Count <= 1) return [slice];
+
+        // 超过上限时从最细的相邻段开始合并，直到段数 <= maxSegments，且始终逐字拼接等于 slice。
+        while (rawPieces.Count > maxSegments)
+        {
+            var bestIndex = 0;
+            var bestCombinedLength = int.MaxValue;
+            for (var index = 0; index < rawPieces.Count - 1; index++)
+            {
+                var combinedLength = rawPieces[index].Length + rawPieces[index + 1].Length;
+                if (combinedLength < bestCombinedLength)
+                {
+                    bestCombinedLength = combinedLength;
+                    bestIndex = index;
+                }
+            }
+            rawPieces[bestIndex] = rawPieces[bestIndex] + rawPieces[bestIndex + 1];
+            rawPieces.RemoveAt(bestIndex + 1);
+        }
+        return rawPieces;
+
+        static int CountNonWhitespace(string text)
+        {
+            var count = 0;
+            foreach (var c in text) if (!char.IsWhiteSpace(c)) count++;
+            return count;
+        }
     }
 
     /// <summary>把绑定原文连续切成 N 段（前若干段各多拿一个字符），拼接后逐字等于原切片。</summary>

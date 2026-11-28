@@ -44,7 +44,7 @@ public sealed partial class NarrativeSqliteStore
         }
         await using (var intentFence = Command("""
             SELECT COUNT(*) FROM narrative_intent_execution x
-            WHERE x.result_commit_id=$commit AND (x.state<>'prepared' OR (x.source_kind='user_message' AND NOT EXISTS(
+            WHERE x.result_commit_id=$commit AND (x.state NOT IN ('prepared','sent') OR (x.source_kind='user_message' AND NOT EXISTS(
               SELECT 1 FROM messages m WHERE m.id=x.source_message_id AND m.conversation_id=x.conversation_id)));
             """, transaction))
         {
@@ -75,13 +75,13 @@ public sealed partial class NarrativeSqliteStore
         if (await update.ExecuteNonQueryAsync(token) != 1)
             throw new InvalidOperationException("Narrative delivery changed during atomic commit.");
         await using(var fulfilled=Command("""
-            UPDATE narrative_intent_execution SET state='sent',last_reason='delivered',delivered_message_id=$message
+            UPDATE narrative_intent_execution SET state='sent',last_reason='delivered',delivered_message_id=COALESCE(delivered_message_id,$message)
               WHERE result_commit_id=$commit AND state='prepared';
             UPDATE narrative_intents SET status=1 WHERE intent_id IN
               (SELECT intent_id FROM narrative_intent_execution WHERE result_commit_id=$commit AND state='sent');
-            UPDATE narrative_intent_usage SET delivered_message_id=$message WHERE intent_id IN
+            UPDATE narrative_intent_usage SET delivered_message_id=COALESCE(delivered_message_id,$message) WHERE intent_id IN
               (SELECT intent_id FROM narrative_intent_execution WHERE result_commit_id=$commit AND state='sent');
-            UPDATE api_model_calls SET delivered_message_id=$message,outcome='delivered' WHERE commit_id=$commit;
+            UPDATE api_model_calls SET delivered_message_id=COALESCE(delivered_message_id,$message),outcome='delivered' WHERE commit_id=$commit;
             """,transaction))
         {
             fulfilled.Parameters.AddWithValue("$message",messageId.Value);

@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
 using Pry.Api.Services;
 using Pry.Contracts;
+using Pry.Core.Backup;
 using Pry.Core.Inference;
+using Pry.Core.Memory;
 
 namespace Pry.Api.Middleware;
 
@@ -62,6 +64,30 @@ public sealed class ApiExceptionMiddleware(RequestDelegate next, ILogger<ApiExce
             // 确认保留只在孤立态上有意义；非孤立或同指纹已占用都拒，各有各的码，都不冒充 500。
             await WriteAsync(context, 409, ex.Code, "这条记忆没有被确认保留", ex.Message,
                 new Dictionary<string, object?> { ["id"] = ex.Id });
+        }
+        catch (RestoreTargetRejectedException ex)
+        {
+            await WriteAsync(context, 409, "restore_target_rejected", "备份或恢复目标位置不可用", ex.Message,
+                new Dictionary<string, object?> { ["retryable"] = false });
+        }
+        catch (BackupIntegrityException ex)
+        {
+            await WriteAsync(context, 400, "backup_integrity_failed", "备份完整性核对未通过", ex.Message,
+                new Dictionary<string, object?> { ["retryable"] = false });
+        }
+        catch (SchemaVersionTooNewException ex)
+        {
+            await WriteAsync(context, 409, "schema_version_too_new", ex.Headline, ex.Body,
+                new Dictionary<string, object?> { ["retryable"] = false });
+        }
+        catch (MemoryComponentSchemaRejectedException ex)
+        {
+            await WriteAsync(context, 409, "memory_schema_rejected", ex.Headline, ex.Body,
+                new Dictionary<string, object?> { ["retryable"] = false });
+        }
+        catch (DirectoryNotFoundException ex)
+        {
+            await WriteAsync(context, 404, "resource_not_found", "目录不存在", ex.Message);
         }
         catch (ModelRuntimeException ex)
         {

@@ -111,15 +111,16 @@ public sealed class StickerContentLengthGuardTests : IAsyncLifetime
         // 源码门（与 CharacterIntelligenceSeamTests 同一手法）：两个入口的校验点必须在同一处，
         // 只补一个入口、或者再另起一套上限语义，都会在这里红；行为断言守不住"第二把尺藏在别处"。
         var root = RepositoryRoot();
-        foreach (var relative in new[]
+        foreach (var (relative, expectedCall) in new[]
                  {
-                     Path.Combine("src", "Pry.Api", "Services", "ConversationSessionService.cs"),
-                     Path.Combine("src", "Pry.Api", "Services", "ConversationApplicationService.cs"),
+                     (Path.Combine("src", "Pry.Api", "Services", "ConversationSessionService.cs"),
+                         "ContractValidation.MessageContent(request.Content, requireText: request.StickerId is null && request.AttachmentIds is not { Count: > 0 })"),
+                     (Path.Combine("src", "Pry.Api", "Services", "ConversationApplicationService.cs"),
+                         "ContractValidation.MessageContent(request.Content, requireText: request.StickerId is null)"),
                  })
         {
             var source = File.ReadAllText(Path.Combine(root, relative));
-            Assert.Equal(1, source.Split("ContractValidation.MessageContent(request.Content, requireText: request.StickerId is null)",
-                StringSplitOptions.None).Length - 1);
+            Assert.Equal(1, source.Split(expectedCall, StringSplitOptions.None).Length - 1);
             Assert.DoesNotContain("Required(request.Content", source, StringComparison.Ordinal);
             Assert.DoesNotContain("request.Content?.Trim() ?? \"\"", source, StringComparison.Ordinal);
         }

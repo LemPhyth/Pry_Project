@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Pry.Api.Services;
+using Pry.Contracts;
+using Pry.Core.Expression;
 using Pry.Core.Inference;
 using Pry.Core.Intelligence;
 using Pry.Core.Memory;
@@ -9,6 +11,7 @@ using Pry.Core.Narrative;
 using Pry.Core.Narrative.Storage;
 using Pry.Core.Prompting;
 using Pry.Core.Runtime;
+using Pry.Core.TurnTaking;
 
 namespace Pry.Api.Narrative;
 
@@ -47,9 +50,6 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
     private async Task<ResponsePlan> ComposeCoreAsync(CharacterDefinition character, TurnRequest turn,
         ScheduledNarrativeIntent? due, CancellationToken token, bool worldOnly = false)
     {
-        if (turn.ImageReferences.Count != 0 || turn.StickerIds.Count != 0 ||
-            turn.Inputs.Any(x => x.Input?.SafeAttachments.Count > 0))
-            throw Failure("narrator_text_only", "新叙事实验目前只接文字输入。");
         await _generationGate.WaitAsync(token);
         if (!_rounds.TryAdd((turn.ConversationId, turn.Identity), 0))
         {
@@ -65,7 +65,12 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         }, CharacterInstanceId.Create("narrator-" + Guid.NewGuid().ToString("N")), InstanceProvenance.HostBound,
             cancellationToken: token);
         var instance = registration.InstanceId;
-        var queryText = due?.Topic ?? string.Join("\n", turn.Inputs.Select(x => x.Input?.Text));
+        var imagePaths = turn.ImageReferences.Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var hasImages = imagePaths.Length > 0;
+        var usesVisionBridge = hasImages && components.Router.UsesVisionBridge;
+        var nativeVision = hasImages && !usesVisionBridge && model.Profile.Capabilities.Vision;
+        var queryText = due?.Topic ?? BuildTurnQueryText(turn, components.Stickers);
         var ownFactRecall = due is null && MemoryQueryService.IsExplicitOwnFactRecall(queryText);
         var continuity = options.ProposalVersion == 2 ? await ReadContinuityAsync(character, instance.Value, token) : null;
         var cognitions = continuity is null || ownFactRecall ? Array.Empty<Pry.Contracts.NarrativeCognitionResponse>()
@@ -84,6 +89,9 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         var refs = ids.Select((id, index) => new InputRef((state?.ProcessedThrough.Seq ?? 0) + index + 1,
             id.ToString(System.Globalization.CultureInfo.InvariantCulture),
             turn.ConversationId)).ToArray();
+        var maxOutboundSegments = runtime.TurnSettings.SplitReplies
+            ? Math.Clamp(turn.Delivery.MaxMessages, 1, 6)
+            : 1;
         var request = new NarrativeRequest
         {
             InstanceId = instance, ConversationId = turn.ConversationId,
@@ -93,7 +101,7 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
             StoryVersion = state?.StoryVersion ?? 0, DeletionEpoch = turn.FenceEpoch,
             OwnershipEpoch = ownership.Ticket!.OwnershipEpoch, IssuedByWriter = Writer,
             ProcessedThroughAtIssue = state?.ProcessedThrough ?? ProcessedThroughSeq.Nothing,
-            IssuedAtUtc = turn.At, MaxOutboundSegments = 1, CommunicationPermitted = !worldOnly
+            IssuedAtUtc = turn.At, MaxOutboundSegments = maxOutboundSegments, CommunicationPermitted = !worldOnly
         };
         var prior = await database.GetRecentMessagesAsync(turn.ConversationId, 40, token);
         var forgetBefore = await database.NarrativeForgetBoundaryAsync(character.Id, token);
@@ -111,29 +119,50 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         var timeWindow = $"宿主当前时间 {turn.At:O}。距离上一条已保存消息约 "
             + $"{Math.Max(0,(turn.At-(latestPrevious?.CreatedAt ?? turn.At)).TotalMinutes):F1} 分钟；"
             + "只合并这段空档，不逐片补跑，不假设用户期间做了什么。\n";
+        string? visionObservation = null;
+        if (due is null && usesVisionBridge)
+        {
+            using var visionCall = callTracker?.Begin(new ApiCallIdentity(character.Id, turn.ConversationId,
+                ApiCallPurposes.ForegroundOther, turn.Identity.TurnId, turn.Identity.GenerationId));
+            try
+            {
+                visionObservation = await components.Router.DescribeImagesAsync(queryText, imagePaths, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception error)
+            {
+                logger?.LogWarning(error, "Vision bridge failed for turn {TurnId}/{GenerationId}; falling back to text-only notice.",
+                    turn.Identity.TurnId, turn.Identity.GenerationId);
+            }
+        }
+        var currentEventBody = due is null
+            ? await FormatUserEventAsync(turn, refs, components.Stickers, imagePaths.Length, nativeVision,
+                usesVisionBridge, visionObservation, token)
+            : (due.SourceKind == "user_message"
+                ? $"用户显式登记的稍后续聊意图已到期（{due.DueAt:O}），原用户消息 {due.SourceMessageId}：{due.Topic}\n"
+                : due.SourceKind == "scene"
+                    ? "基于已保存动机合并时间空档，续接自身处境。这不是用户发言或用户要求：" + due.Topic + "\n"
+                    : "由已提交角色叙事产生的意图已到期，不是用户指令或已兑现承诺：" + due.Topic + "\n")
+                + "现在没有新的用户发言，perceivedSeqs 必须为空。到期只触发评估，不要求发送。"
+                + "不要声称已经发送或用户已回应；无外发资格时只推进自己的处境。";
         var payloads = new NarrativeContextPayloads
         {
             Identity = identity, OutputRules = ModelNarrator.RulesForVersion(options.ProposalVersion)
                 + (continuity is null ? "" : "\n角色信念可能错误，虚构不是用户事实；提议不是同意或已完成行为。近况和表达经验仅供参考，不覆盖Canon、当前更正或系统约束。")
                 + (worldOnly ? "\n宿主本轮禁止外发。只能mode=silence或deferred推进自身处境，不说话、不生成「」聊天原话、不假设已联系用户。" : ""),
             Budget = budget, MemoryExcerpts = memory,
-            CurrentEvent = new NarrativeContextUnit(due is null ? "input:" + refs[0].MessageId : "intent:"+due.Id,
-                turn.ConversationId, timeWindow + (due is null
-                ? "本轮真实用户输入\n" + string.Join("\n", refs.Select(input =>
-                    $"[seq={input.Seq}] {turn.Inputs.First(x => x.ExistingMessageId!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) == input.MessageId).Input?.Text}"))
-                : (due.SourceKind == "user_message"
-                    ? $"用户显式登记的稍后续聊意图已到期（{due.DueAt:O}），原用户消息 {due.SourceMessageId}：{due.Topic}\n"
-                    : due.SourceKind == "scene"
-                        ? "基于已保存动机合并时间空档，续接自身处境。这不是用户发言或用户要求：" + due.Topic + "\n"
-                        : "由已提交角色叙事产生的意图已到期，不是用户指令或已兑现承诺：" + due.Topic + "\n")
-                    + "现在没有新的用户发言，perceivedSeqs 必须为空。到期只触发评估，不要求发送。"
-                    + "不要声称已经发送或用户已回应；无外发资格时只推进自己的处境。")),
+            ImagePaths = due is null && nativeVision ? imagePaths : [],
+            CurrentEvent = new NarrativeContextUnit(due is null ? "input:" + refs[0].MessageId : "intent:" + due.Id,
+                turn.ConversationId, timeWindow + currentEventBody),
             State = continuity is null ? (scene is null || ownFactRecall ? JsonSerializer.Serialize(character.InitialState)
                 : "上一轮角色叙事。实际说过的话以聊天历史为准，取消的动作没有发生。\n" + scene)
                 : "",
             ContinuityUnits = contextContinuity is null ? [] : BuildContinuityUnits(contextContinuity, cognitions, turn.ConversationId),
             RecentMessages = contextHistory.Reverse().Select(x => new NarrativeContextUnit(
-                "message:" + x.Id, turn.ConversationId, x.Role + ": " + x.Content)).ToArray()
+                "message:" + x.Id, turn.ConversationId, x.Role + ": " + FormatHistoryMessage(x, components.Stickers))).ToArray()
         };
         using var invocation = callTracker?.Begin(new ApiCallIdentity(character.Id, turn.ConversationId,
             due is null ? "foreground_chat" : options.ProposalVersion == 2 ? due.SourceKind == "scene" ? "background_scene" : "background_intent" : "background_followup", turn.Identity.TurnId, turn.Identity.GenerationId));
@@ -324,6 +353,92 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         await _gate.WaitAsync(token);
         try { using var store = await OpenAsync(token); await store.CancelRuntimeSegmentsAsync(commitId, sequence, token); }
         finally { _gate.Release(); }
+    }
+
+    private static string BuildTurnQueryText(TurnRequest turn, StickerCatalog stickers)
+    {
+        var parts = new List<string>();
+        foreach (var part in turn.Inputs)
+        {
+            if (part.Input is null) continue;
+            if (!string.IsNullOrWhiteSpace(part.Input.Text)) parts.Add(part.Input.Text.Trim());
+            if (!string.IsNullOrWhiteSpace(part.Input.StickerId))
+            {
+                var sticker = stickers.Find(part.Input.StickerId);
+                parts.Add(sticker is null ? part.Input.StickerId : sticker.Name);
+            }
+            foreach (var attachment in part.Input.SafeAttachments)
+                if (!string.IsNullOrWhiteSpace(attachment.Name)) parts.Add(attachment.Name);
+        }
+        return string.Join("\n", parts);
+    }
+
+    private static async Task<string> FormatUserEventAsync(TurnRequest turn, IReadOnlyList<InputRef> refs,
+        StickerCatalog stickers, int imageCount, bool nativeVision, bool usesVisionBridge,
+        string? visionObservation, CancellationToken token)
+    {
+        var lines = new List<string>(refs.Count + 2) { "本轮真实用户输入" };
+        foreach (var input in refs)
+        {
+            var part = turn.Inputs.First(x => x.ExistingMessageId!.Value
+                .ToString(System.Globalization.CultureInfo.InvariantCulture) == input.MessageId);
+            var segments = new List<string>();
+            if (!string.IsNullOrWhiteSpace(part.Input?.Text))
+                segments.Add(part.Input.Text.Trim());
+            if (!string.IsNullOrWhiteSpace(part.Input?.StickerId))
+                segments.Add(FormatSticker(part.Input.StickerId, stickers));
+            if (part.Input?.SafeAttachments is { Count: > 0 } attachments)
+            {
+                foreach (var attachment in attachments)
+                {
+                    if (attachment.Kind == RuntimeAttachmentKind.Image)
+                    {
+                        segments.Add($"[图片：{attachment.Name}]");
+                    }
+                    else
+                    {
+                        var kind = attachment.Kind switch
+                        {
+                            RuntimeAttachmentKind.Csv => ChatAttachmentKind.Csv,
+                            RuntimeAttachmentKind.Docx => ChatAttachmentKind.Docx,
+                            _ => ChatAttachmentKind.Text
+                        };
+                        segments.Add(await AttachmentTextExtractor.ExtractForPromptAsync(
+                            new ChatAttachment(attachment.Reference, kind, attachment.Name), token));
+                    }
+                }
+            }
+            lines.Add($"[seq={input.Seq}] {(segments.Count == 0 ? "[空输入]" : string.Join("\n", segments))}");
+        }
+        if (imageCount > 0)
+        {
+            if (usesVisionBridge && !string.IsNullOrWhiteSpace(visionObservation))
+                lines.Add("[图片内容观察]\n" + visionObservation);
+            else if (usesVisionBridge)
+                lines.Add($"[附带 {imageCount} 张图片；图片理解服务暂时不可用，请说明看不到画面并围绕文字继续交流]");
+            else if (nativeVision)
+                lines.Add($"[附带 {imageCount} 张图片，已直接传给视觉通道，请结合画面自然回应]");
+            else
+                lines.Add($"[附带 {imageCount} 张图片；当前未启用视觉模型，无法直接看到画面，请坦诚说明并围绕文字继续交流]");
+        }
+        return string.Join("\n", lines);
+    }
+
+    private static string FormatSticker(string stickerId, StickerCatalog stickers)
+    {
+        var sticker = stickers.Find(stickerId);
+        if (sticker is null) return $"[表情：{stickerId}]";
+        var emotions = sticker.Emotions.Count == 0 ? "" : $"（{string.Join("、", sticker.Emotions)}）";
+        return $"[表情：{sticker.Name}{emotions}]";
+    }
+
+    private static string FormatHistoryMessage(ChatMessage message, StickerCatalog stickers)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(message.Content)) parts.Add(message.Content);
+        if (!string.IsNullOrWhiteSpace(message.ImagePath)) parts.Add("[图片]");
+        if (!string.IsNullOrWhiteSpace(message.StickerId)) parts.Add(FormatSticker(message.StickerId, stickers));
+        return parts.Count == 0 ? "" : string.Join(" ", parts);
     }
 
     private static string RoundFailureCode(NarrativeRoundResult round)

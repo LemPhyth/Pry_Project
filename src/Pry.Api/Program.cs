@@ -115,6 +115,7 @@ namespace Pry.Api
             builder.Services.AddSingleton<ExpressionFeedbackService>();
             Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddSingleton(builder.Services, TimeProvider.System);
             builder.Services.AddSingleton<CompanionOperationCoordinator>();
+            builder.Services.AddSingleton<BackupApplicationService>();
             builder.Services.AddSingleton<ProactivePolicyService>();
             builder.Services.AddSingleton<CompanionActivityService>();
             builder.Services.AddSingleton<IProactiveMessageGenerator, ProactiveMessageGenerator>();

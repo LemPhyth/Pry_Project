@@ -252,6 +252,20 @@ public sealed class PryBackendClient
             response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream");
     }
 
+    public Task<BackupOverviewResponse> GetBackupOverviewAsync(string? directory = null, CancellationToken token = default) =>
+        GetAsync<BackupOverviewResponse>(string.IsNullOrWhiteSpace(directory)
+            ? "api/v1/backup"
+            : $"api/v1/backup?directory={Escape(directory)}", token);
+
+    public Task<BackupBundleSummary> CreateBackupAsync(CreateBackupRequest? request = null, CancellationToken token = default) =>
+        SendAsync<BackupBundleSummary>(HttpMethod.Post, "api/v1/backup/create", request ?? new CreateBackupRequest(), token, longRequest: true);
+
+    public Task<VerifyBackupResponse> VerifyBackupAsync(VerifyBackupRequest request, CancellationToken token = default) =>
+        SendAsync<VerifyBackupResponse>(HttpMethod.Post, "api/v1/backup/verify", request, token, longRequest: true);
+
+    public Task<RestoreBackupResponse> RestoreBackupAsync(RestoreBackupRequest request, CancellationToken token = default) =>
+        SendAsync<RestoreBackupResponse>(HttpMethod.Post, "api/v1/backup/restore", request, token, longRequest: true);
+
     public async IAsyncEnumerable<ConversationEvent> ReadEventsAsync(string conversationId, long after = 0,
         [EnumeratorCancellation] CancellationToken token = default, TimeSpan? liveness = null)
     {

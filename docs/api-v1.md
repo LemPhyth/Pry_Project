@@ -1,5 +1,14 @@
 # Pry Backend API v1
 
+## 在线一致性备份与隔离恢复（v0.1.0 增量）
+
+所有备份与恢复端点均受本机会话令牌保护，且强制隔离数据目录与备份/恢复目标：
+
+- `GET /api/v1/backup?directory={path}` → `200`：返回 `BackupOverviewResponse`（`dataDirectory`、`defaultBackupDirectory`、以及目标目录中发现的完整备份包摘要 `bundles[]`，仅认含 `manifest.json` 的完整包）。
+- `POST /api/v1/backup/create` → `201`：请求 `{ "destinationDirectory": null }`（留空使用与数据目录分离的默认备份目录）。走 SQLite `VACUUM INTO` 在线快照与白名单文件复制，排除 `runtime.json`、`.dpapi` 本机凭据、日志与用户导入外部路径，最后原子写 `manifest.json`，返回 `BackupBundleSummary`。目的地落在数据目录内部返回 `409 restore_target_rejected`。
+- `POST /api/v1/backup/verify` → `200`：请求 `{ "bundlePath": "..." }`。逐文件校验 SHA-256 及数据库快照 `PRAGMA integrity_check`；核对失败返回 `400 backup_integrity_failed`（`retryable: false`），路径不存在返回 `404 resource_not_found`。
+- `POST /api/v1/backup/restore` → `200`：请求 `{ "bundlePath": "...", "targetDirectory": "...", "applyCurrentPrivacyLedger": true }`。只写入全新空隔离目录，禁止与当前数据目录或备份包重叠；先校验清单、散列与 schema 版本，再在暂存目录落地并逐项核对（行数、稳定 ID、索引、外键、墓碑、删除水位、孤立态、偏好解析），默认合并当前库之后的新遗忘与删除记录，返回 `RestoreBackupResponse`（含逐项 `checks[]`）。错误语义：`409 restore_target_rejected`、`400 backup_integrity_failed`、`409 schema_version_too_new`、`409 memory_schema_rejected`（均带 `retryable: false`）。
+
 ## PRY-START-01 增量（2026-11-11）
 
 `GET /api/v1/conversations/{id}/runtime-state` 新增 `replyEngine`，值为 `legacy`、`legacy-scene` 或 `narrator`，供界面和验证区分实际路径。隔离要求、错误码与当前支持范围见 [Narrator 实验说明](narrator-experiment.md)。schema v11 加入会话持久删除门禁；迟到写入已删除 ID 返回 `410 conversation_deleted`，不能复活会话。普通聊天的真实输入 ID 和最终实际送达 ID 已接入显式事实记忆入队；候选仍受原抽取规则、证据及置信度边界限制。

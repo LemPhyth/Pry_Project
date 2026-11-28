@@ -114,6 +114,11 @@
           </StackPanel></Border>
         </StackPanel></ScrollViewer>
       </TabItem>
+      <TabItem Header="数据与备份">
+        <ScrollViewer><StackPanel Margin="24,16" Spacing="24" MaxWidth="800" HorizontalAlignment="Stretch">
+          <ContentControl x:Name="BackupRestoreHost"/>
+        </StackPanel></ScrollViewer>
+      </TabItem>
     </TabControl>
     <Border Grid.Row="2" BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="0,1,0,0" Padding="24,12">
       <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">

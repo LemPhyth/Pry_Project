@@ -119,6 +119,7 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
                 _refreshingChoices = false;
             };
             ModelLibraryHost.Content = library;
+            BackupRestoreHost.Content = new BackupRestoreSettingsPanel(_api);
             _refreshingChoices = true;
             PopulateModelChoices(); Select(TextModelBox, textModelId); Select(VisionModelBox, visionModelId);
             _refreshingChoices = false;
