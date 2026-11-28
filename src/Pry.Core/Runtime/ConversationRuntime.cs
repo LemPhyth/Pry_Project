@@ -307,7 +307,8 @@ public sealed class ConversationRuntime : IAsyncDisposable
             }
             case RuntimeEventKind.UserReturned:
             {
-                InvalidateActiveLocked("user_returned", effects, token);
+                if (_active is null && _delivery.PendingCount > 0)
+                    InvalidateActiveLocked("user_returned", effects, token, RuntimePhase.Idle);
                 _buffer.NotifyTyping(false, at);
                 _lastUserActivity = at;
                 _conversationProgress++;
@@ -321,7 +322,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
                 break;
             case RuntimeEventKind.Invalidate:
             {
-                InvalidateActiveLocked(ev.Detail ?? "invalidated", effects, token);
+                InvalidateActiveLocked(ev.Detail ?? "invalidated", effects, token, RuntimePhase.Idle);
                 _buffer.Clear();
                 CancelTimer();
                 SetPhaseLocked(RuntimePhase.Idle, "explicit_invalidation");
@@ -330,7 +331,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
             }
             case RuntimeEventKind.Suspend:
             {
-                InvalidateActiveLocked($"suspended:{ev.Reason}", effects, token);
+                InvalidateActiveLocked($"suspended:{ev.Reason}", effects, token, RuntimePhase.Suspended);
                 SetPhaseLocked(RuntimePhase.Suspended, "state_machine");
                 CancelTimer();
                 action = "suspended";
@@ -424,12 +425,30 @@ public sealed class ConversationRuntime : IAsyncDisposable
 
     private string ApplyTypingStartedLocked(DateTimeOffset at, EffectQueue effects, CancellationToken token)
     {
-        // 用户开始打字：所有尚未投递的排队气泡（含主动消息）作废；已经发出的不回撤。
-        var before = _delivery.PendingCount;
-        InvalidateActiveLocked("user_started_typing", effects, token);
-        var cancelled = before - _delivery.PendingCount;
-        if (_phase == RuntimePhase.Delivering && _delivery.PendingCount == 0)
-            SetPhaseLocked(_active is null ? RuntimePhase.CollectingInput : _phase, "state_machine");
+        // 用户开始打字：打断空闲态的主动消息排队气泡，或已发出首条后的第 2+ 条排队气泡；
+        // 绝不取消或作废正在思考生成（Planning）或尚未发出首条气泡的前台用户回复。
+        var cancelled = 0;
+        if (_delivery.PendingCount > 0)
+        {
+            if (_active is null)
+            {
+                var before = _delivery.PendingCount;
+                foreach (var item in _delivery.CancelAll("user_started_typing"))
+                    effects.Add(() => _store.AbandonPlanAsync(item.Permission, item.FromSequence, token));
+                cancelled = before - _delivery.PendingCount;
+                BumpEpochLocked("user_started_typing", effects, token);
+                if (_phase == RuntimePhase.Delivering && _delivery.PendingCount == 0)
+                    SetPhaseLocked(_buffer.Count > 0 ? RuntimePhase.CollectingInput : RuntimePhase.Idle, "state_machine");
+            }
+            else if (Math.Max(_active.DeliveredCount, _delivery.DeliveredFor(_active.Identity)) > 0)
+            {
+                var before = _delivery.PendingCount;
+                InvalidateActiveLocked("user_started_typing", effects, token);
+                cancelled = before - _delivery.PendingCount;
+                if (_phase == RuntimePhase.Delivering && _delivery.PendingCount == 0)
+                    SetPhaseLocked(_active is null ? RuntimePhase.CollectingInput : _phase, "state_machine");
+            }
+        }
         ArmWakeupLocked(at);
         return cancelled > 0 ? $"typing_cancelled_output:{cancelled}" : "typing_started";
     }
@@ -450,7 +469,8 @@ public sealed class ConversationRuntime : IAsyncDisposable
         return "capability_resumed";
     }
 
-    private void InvalidateActiveLocked(string reason, EffectQueue effects, CancellationToken token)
+    private void InvalidateActiveLocked(string reason, EffectQueue effects, CancellationToken token,
+        RuntimePhase? nextPhase = null)
     {
         lock (_sync)
         {
@@ -461,7 +481,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
         if (turn is null)
         {
             BumpEpochLocked(reason, effects, token);
-            if (_phase != RuntimePhase.Suspended) SetPhaseLocked(RuntimePhase.Idle, reason);
+            if (_phase != RuntimePhase.Suspended) SetPhaseLocked(nextPhase ?? RuntimePhase.Idle, reason);
             return;
         }
         turn.Cancellation.Cancel();
@@ -474,7 +494,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
         _capabilityPending = false;
         _capabilityTurn = null;
         _capabilityId = null;
-        if (_phase != RuntimePhase.Suspended) SetPhaseLocked(RuntimePhase.CollectingInput, reason);
+        if (_phase != RuntimePhase.Suspended) SetPhaseLocked(nextPhase ?? RuntimePhase.CollectingInput, reason);
         }
     }
 
@@ -707,7 +727,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
         var effects = new EffectQueue();
         try
         {
-            var decision = await DecideGateAsync(turn, outerToken);
+            var decision = await DecideGateAsync(turn, outerToken, ignoreTyping: true);
             if (decision.Disposition == ReplyGateDisposition.Allow && !await StillCurrentAsync(turn, outerToken))
                 decision = ReplyGateResult.CancelStale("stale_before_compose");
             lock (_sync)
@@ -772,7 +792,7 @@ public sealed class ConversationRuntime : IAsyncDisposable
                 return;
             }
 
-            var recheck = await DecideGateAsync(turn, outerToken);
+            var recheck = await DecideGateAsync(turn, outerToken, ignoreTyping: true);
             lock (_sync)
             {
             if (turn.Closed || !ReferenceEquals(_active, turn)) return;
@@ -852,12 +872,6 @@ public sealed class ConversationRuntime : IAsyncDisposable
             if (!IsCurrent(turn.Identity) || turn.Closed || !ReferenceEquals(_active, turn) || _disposed)
             {
                 effects.Add(() => _store.AbandonPlanAsync(permission, 0, token));
-                return false;
-            }
-            if (_buffer.IsTypingAt(Now()))
-            {
-                effects.Add(() => _store.AbandonPlanAsync(permission, 0, CancellationToken.None));
-                ParkTurnLocked(turn, "typing_before_delivery", effects, token);
                 return false;
             }
             turn.Permission = permission;
@@ -983,14 +997,14 @@ public sealed class ConversationRuntime : IAsyncDisposable
         }
     }
 
-    private async Task<ReplyGateResult> DecideGateAsync(TurnExecution turn, CancellationToken token)
+    private async Task<ReplyGateResult> DecideGateAsync(TurnExecution turn, CancellationToken token, bool ignoreTyping = false)
     {
         ReplyGateInputs inputs;
         lock (_sync)
         {
             var at = Now();
             inputs = new ReplyGateInputs(turn.Identity, !turn.Closed && ReferenceEquals(_active, turn) &&
-                !IsStaleLocked(turn.Identity), _buffer.IsTypingAt(at),
+                !IsStaleLocked(turn.Identity), !ignoreTyping && _buffer.IsTypingAt(at),
                 _buffer.Items.Any(x => !turn.ToleratedLate.Contains(x)),
                 _capabilityPending && _capabilityTurn == turn.Identity, turn.Summary, _options.CharacterNames,
                 _lastCharacterActivity,

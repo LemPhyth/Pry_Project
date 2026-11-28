@@ -14,7 +14,7 @@ public sealed partial class MemoryDatabase
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS api_call_policies(
               model_id TEXT PRIMARY KEY, revision INTEGER NOT NULL,
-              allow_background INTEGER NOT NULL DEFAULT 0, daily_background_limit INTEGER NOT NULL DEFAULT 3);
+              allow_background INTEGER NOT NULL DEFAULT 0, daily_background_limit INTEGER NOT NULL DEFAULT 50);
             CREATE TABLE IF NOT EXISTS api_model_calls(
               id TEXT PRIMARY KEY, model_id TEXT NOT NULL, model_name TEXT NOT NULL,
               character_id TEXT NOT NULL, conversation_id TEXT NOT NULL, purpose TEXT NOT NULL,
@@ -42,7 +42,7 @@ public sealed partial class MemoryDatabase
     public async Task<ApiCallPolicy?> SaveApiCallPolicyAsync(string modelId, long expectedRevision,
         bool allowBackground, int dailyLimit, CancellationToken token = default)
     {
-        if (expectedRevision < 0 || dailyLimit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(dailyLimit));
+        if (expectedRevision < 0 || dailyLimit is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(dailyLimit));
         await using var connection = await OpenAsync(token);
         await using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -75,10 +75,10 @@ public sealed partial class MemoryDatabase
             SELECT $id,$model,$name,$character,$room,$purpose,$turn,$generation,
               COALESCE((SELECT revision FROM api_call_policies WHERE model_id=$model),0),$now
             WHERE ($overall=0 OR (SELECT COUNT(*) FROM api_model_calls) < $overall)
-              AND ($purpose NOT IN ('background_followup','background_embedding','background_intent','background_scene') OR EXISTS(
+              AND ($purpose NOT IN ('background_followup','background_intent','background_scene') OR EXISTS(
                 SELECT 1 FROM api_call_policies p WHERE p.model_id=$model AND p.allow_background=1
                 AND (SELECT COUNT(*) FROM api_model_calls c WHERE c.model_id=$model
-                  AND c.purpose IN ('background_followup','background_embedding','background_intent','background_scene') AND c.started_at >= $start AND c.started_at < $end)
+                  AND c.purpose IN ('background_followup','background_intent','background_scene') AND c.started_at >= $start AND c.started_at < $end)
                     < p.daily_background_limit))
             RETURNING policy_revision;
             """;
@@ -147,7 +147,7 @@ public sealed partial class MemoryDatabase
         cmd.CommandText = """
             SELECT COUNT(*) FROM api_model_calls c WHERE c.id=$id AND
               c.purpose IN ('foreground_chat','foreground_other','background_followup','background_embedding','background_intent','background_scene') AND
-              (c.purpose NOT IN ('background_followup','background_embedding','background_intent','background_scene') OR EXISTS(
+              (c.purpose NOT IN ('background_followup','background_intent','background_scene') OR EXISTS(
                 SELECT 1 FROM api_call_policies p WHERE p.model_id=c.model_id
                   AND p.allow_background=1 AND p.revision=c.policy_revision));
             """;

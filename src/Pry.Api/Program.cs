@@ -106,6 +106,7 @@ namespace Pry.Api
             builder.Services.AddSingleton<EmbeddingProcessRegistry>();
             builder.Services.AddSingleton<ModelPerformancePolicy>();
             builder.Services.AddSingleton<LocalModelDiscoveryService>();
+            builder.Services.AddSingleton<LocalCredentialStore>();
             builder.Services.AddSingleton<BackendRuntime>();
             builder.Services.AddSingleton<ConversationSessionService>();
             builder.Services.AddSingleton<CharacterInteractionProfileService>();

@@ -155,7 +155,7 @@ public sealed class ProactivePolicyTests
             Assert.Equal(HttpStatusCode.OK, unavailable.StatusCode);
             using var status = await http.GetAsync($"/api/v1/characters/{characterId}/proactive-status", token);
             Assert.Equal(HttpStatusCode.OK, status.StatusCode);
-            Assert.Equal("activity_stale", (await status.Content.ReadFromJsonAsync<ProactiveStatusResponse>(token))!.State);
+            Assert.Equal("no_due_intent", (await status.Content.ReadFromJsonAsync<ProactiveStatusResponse>(token))!.State);
             using var invalid = await http.PutAsJsonAsync(path, request with { DailyLimit = -1 }, token);
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
             using var absent = await http.GetAsync("/api/v1/characters/missing/proactive-policy", token);

@@ -10,20 +10,26 @@ namespace Pry.Core.Tests;
 public sealed class NarrativeResponseFormatTests
 {
     [Theory]
-    [InlineData("local-llama", false, null, true, true)]
-    [InlineData("local-llama", true, false, true, true)]
-    [InlineData("local-llama", false, true, true, false)]
-    [InlineData("local-llama", true, null, true, false)]
-    [InlineData("openai-compatible", false, null, true, false)]
-    [InlineData("openai-compatible", true, false, true, false)]
-    [InlineData("local-llama", false, null, false, false)]
-    public async Task Narrative_grammar_is_opt_in_and_only_enabled_for_effective_non_thinking_local_llama(
-        string provider, bool profileThinking, bool? requestThinking, bool narrative, bool expected)
+    [InlineData("local-llama", false, null, true, "json_schema")]
+    [InlineData("local-llama", true, false, true, "json_schema")]
+    [InlineData("local-llama", false, true, true, null)]
+    [InlineData("local-llama", true, null, true, null)]
+    [InlineData("openai-compatible", false, null, true, "json_object")]
+    [InlineData("openai-compatible", true, false, true, "json_object")]
+    [InlineData("openai-compatible", false, true, true, null)]
+    [InlineData("local-llama", false, null, false, null)]
+    public async Task Narrative_grammar_is_opt_in_and_uses_json_schema_locally_and_json_object_remotely(
+        string provider, bool profileThinking, bool? requestThinking, bool narrative, string? expectedType)
     {
         using var payload = await CaptureAsync(provider, profileThinking, new ChatRequestOptions(
             StructuredNarrative: narrative, EnableThinking: requestThinking, MaxOutputTokens: 32));
-        Assert.Equal(expected, payload.RootElement.TryGetProperty("response_format", out var format));
-        if (expected) Assert.Equal("narrative_proposal", format.GetProperty("json_schema").GetProperty("name").GetString());
+        Assert.Equal(expectedType is not null, payload.RootElement.TryGetProperty("response_format", out var format));
+        if (expectedType is not null)
+        {
+            Assert.Equal(expectedType, format.GetProperty("type").GetString());
+            if (expectedType == "json_schema")
+                Assert.Equal("narrative_proposal", format.GetProperty("json_schema").GetProperty("name").GetString());
+        }
         if (provider == "local-llama")
             Assert.Equal(requestThinking ?? profileThinking,
                 payload.RootElement.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean());

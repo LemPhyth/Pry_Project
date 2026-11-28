@@ -38,6 +38,7 @@ public sealed class ExpressionFeedbackEndpointTests
             builder.Configuration["Pry:DataDirectory"] = directory;
             builder.Configuration["Pry:ModelsDirectory"] = Path.Combine(directory, "models");
             builder.Configuration["Pry:Url"] = "http://127.0.0.1:0";
+            builder.Configuration["Pry:ReplyEngine"] = "legacy";
         }, token: Token);
         await app.StartAsync(Token);
         return (app, directory);

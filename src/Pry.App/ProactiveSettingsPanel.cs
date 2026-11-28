@@ -38,10 +38,8 @@ internal sealed class ProactiveSettingsPanel : UserControl
         if (narrator)
         {
             form.Children.Add(PryUi.Section(new NarrativeLifeSettingsPanel(api, character)));
-            form.Children.Add(PryUi.Hint("后台 API 许可与新用量控制仅适用于新叙事实验（Narrator）。"));
             form.Children.Add(PryUi.Section(new ApiCallSettingsPanel(api)));
         }
-        else form.Children.Add(PryUi.Hint("后台 API 许可与新用量控制仅适用于新叙事实验（Narrator）；当前旧回复链继续沿用原策略。"));
         var save = new Button { Content = "保存主动话题设置", Classes = { "primary" } };
         var reload = new Button { Content = "重新读取策略与状态" };
         reload.Click += async (_, _) => await LoadAsync();

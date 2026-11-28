@@ -141,56 +141,58 @@ public sealed class ModelNarrator(IChatModel model, int proposalVersion = 1) : I
     private NarratorOutcome Parse(string raw, NarrativeRequest request)
     {
         if (string.IsNullOrWhiteSpace(raw)) return NarratorOutcome.Malformed(raw, "narrator_empty_response");
+        var normalizedJson = ExtractJsonPayload(raw);
+        if (string.IsNullOrWhiteSpace(normalizedJson)) return Bad("narrator_invalid_json");
         try
         {
-            using var json = JsonDocument.Parse(raw, new JsonDocumentOptions { MaxDepth = 8 });
+            using var json = JsonDocument.Parse(normalizedJson, new JsonDocumentOptions { MaxDepth = 16 });
             var root = json.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return Bad("narrator_expected_object");
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            string[] allowed = _proposalVersion == 1 ? ["prose", "mode", "perceivedSeqs"]
-                : ["version", "prose", "mode", "perceivedSeqs", "cognitions", "changes", "intentions"];
+            var seenNames = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in root.EnumerateObject())
+                if (!seenNames.Add(property.Name)) return Bad("narrator_unknown_or_duplicate_field");
+            if (!root.TryGetProperty("prose", out var proseElement) || !root.TryGetProperty("mode", out var modeElement))
+                return Bad("narrator_missing_field");
+            if (_proposalVersion == 2 && root.TryGetProperty("version", out var versionElement)
+                && versionElement.ValueKind != JsonValueKind.Null)
             {
-                if (!allowed.Contains(property.Name, StringComparer.Ordinal) || !names.Add(property.Name))
-                    return Bad("narrator_unknown_or_duplicate_field");
+                if (!TryReadInt32(versionElement, out var version) || version is not (1 or 2))
+                    return Bad("narrator_unsupported_version");
             }
-            if (names.Count != allowed.Length) return Bad("narrator_missing_field");
-            if (_proposalVersion == 2 && (!root.GetProperty("version").TryGetInt32(out var version) || version != 2))
-                return Bad("narrator_unsupported_version");
-            var proseElement = root.GetProperty("prose");
-            var modeElement = root.GetProperty("mode");
-            var perceivedElement = root.GetProperty("perceivedSeqs");
             if (proseElement.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(proseElement.GetString())
-                || modeElement.ValueKind != JsonValueKind.String || perceivedElement.ValueKind != JsonValueKind.Array)
+                || modeElement.ValueKind != JsonValueKind.String)
                 return Bad("narrator_invalid_field_type");
 
-            var mode = modeElement.GetString();
+            var mode = modeElement.GetString()!.Trim().ToLowerInvariant();
             if (mode is not ("immediate" or "silence") && !(_proposalVersion == 2 && mode == "deferred"))
                 return Bad("narrator_unsupported_mode");
             var prose = proseElement.GetString()!;
             string? reply = null;
             if (mode == "immediate")
             {
-                var start = prose.IndexOf('「');
-                var end = prose.IndexOf('」');
-                if (start < 0 || end <= start + 1 || start != prose.LastIndexOf('「') || end != prose.LastIndexOf('」'))
-                    return Bad("narrator_speech_boundary_invalid");
-                // Extract exactly from the single narrative. Never generate or rewrite a second reply.
-                reply = prose[(start + 1)..end];
-                if (string.IsNullOrWhiteSpace(reply)) return Bad("narrator_immediate_reply_missing");
+                reply = ExtractSpokenReply(prose);
+                if (string.IsNullOrWhiteSpace(reply)) return Bad("narrator_speech_boundary_invalid");
             }
             else if (prose.Contains('「') || prose.Contains('」'))
                 return Bad("narrator_silence_has_reply");
 
-            if (perceivedElement.GetArrayLength() > request.Inputs.Count) return Bad("narrator_invalid_perception");
             var perceived = new List<InputRef>();
-            var seenSeqs = new HashSet<long>();
-            foreach (var seq in perceivedElement.EnumerateArray())
+            if (root.TryGetProperty("perceivedSeqs", out var perceivedElement) && perceivedElement.ValueKind != JsonValueKind.Null)
             {
-                if (!seq.TryGetInt64(out var value) || !seenSeqs.Add(value)) return Bad("narrator_invalid_perception");
-                var input = request.Inputs.FirstOrDefault(input => input.Seq == value);
-                if (input is null) return Bad("narrator_perception_outside_batch");
-                perceived.Add(input);
+                if (perceivedElement.ValueKind != JsonValueKind.Array) return Bad("narrator_invalid_field_type");
+                var seenSeqs = new HashSet<long>();
+                foreach (var seq in perceivedElement.EnumerateArray())
+                {
+                    if (!TryReadInt64(seq, out var value)) return Bad("narrator_invalid_perception");
+                    if (!seenSeqs.Add(value)) continue;
+                    var input = request.Inputs.FirstOrDefault(input => input.Seq == value);
+                    if (input is null) return Bad("narrator_perception_outside_batch");
+                    perceived.Add(input);
+                }
+            }
+            else if (request.Inputs.Count > 0 && mode == "immediate")
+            {
+                perceived.AddRange(request.Inputs);
             }
 
             var proposalId = "proposal-" + Guid.NewGuid().ToString("N");
@@ -199,70 +201,81 @@ public sealed class ModelNarrator(IChatModel model, int proposalVersion = 1) : I
             var intentions = new List<NarrativeIntent>();
             if (_proposalVersion == 2)
             {
-                var cognitionArray = root.GetProperty("cognitions");
-                var changesArray = root.GetProperty("changes");
-                var intentionArray = root.GetProperty("intentions");
-                if (cognitionArray.ValueKind != JsonValueKind.Array || cognitionArray.GetArrayLength() > 6
-                    || changesArray.ValueKind != JsonValueKind.Array || changesArray.GetArrayLength() > 4
-                    || intentionArray.ValueKind != JsonValueKind.Array || intentionArray.GetArrayLength() > 3)
-                    return Bad("narrator_candidate_array_invalid");
-
-                foreach (var cognition in cognitionArray.EnumerateArray())
+                if (root.TryGetProperty("cognitions", out var cognitionArray) && cognitionArray.ValueKind == JsonValueKind.Array)
                 {
-                    if (!HasExactFields(cognition, "kind", "quote")
-                        || !TryText(cognition.GetProperty("kind"), out var kind)
-                        || !TryText(cognition.GetProperty("quote"), out var quote) || quote.Length > 320)
-                        return Bad("narrator_cognition_invalid");
-                    var cognitionKind = kind switch
+                    foreach (var cognition in cognitionArray.EnumerateArray())
                     {
-                        "CharacterFiction" => CognitionKind.CharacterFiction,
-                        "CharacterBelief" => CognitionKind.CharacterBelief,
-                        "Proposal" => CognitionKind.Proposal,
-                        _ => (CognitionKind?)null,
-                    };
-                    var offset = prose.IndexOf(quote, StringComparison.Ordinal);
-                    if (cognitionKind is null || offset < 0 || prose.IndexOf(quote, offset + 1, StringComparison.Ordinal) >= 0)
-                        return Bad("narrator_cognition_source_invalid");
-                    cognitions.Add(new KnowledgeCandidate
-                    {
-                        CandidateId = proposalId + "-cognition-" + cognitions.Count,
-                        InstanceId = request.InstanceId, Kind = cognitionKind.Value, Origin = CognitionOrigin.NarrativeProse,
-                        Claim = quote, Confidence = .6, EvidenceRefs = ["prose:" + proposalId], ProposedBy = "narrator",
-                    });
+                        if (cognitions.Count >= 6) break;
+                        if (cognition.ValueKind != JsonValueKind.Object
+                            || !cognition.TryGetProperty("kind", out var kindEl) || !TryText(kindEl, out var kind)
+                            || !cognition.TryGetProperty("quote", out var quoteEl) || !TryText(quoteEl, out var quote))
+                            continue;
+                        var cognitionKind = kind.Trim() switch
+                        {
+                            "CharacterFiction" => CognitionKind.CharacterFiction,
+                            "CharacterBelief" => CognitionKind.CharacterBelief,
+                            "Proposal" => CognitionKind.Proposal,
+                            _ => (CognitionKind?)null,
+                        };
+                        // Epistemic guardrail: never admit forged UserReportedFact or ConfirmedAgreement from prose,
+                        // and drop invalid/missing quotes instead of aborting the user's valid spoken reply.
+                        if (cognitionKind is null || quote.Length > 320 || !prose.Contains(quote, StringComparison.Ordinal))
+                            continue;
+                        cognitions.Add(new KnowledgeCandidate
+                        {
+                            CandidateId = proposalId + "-cognition-" + cognitions.Count,
+                            InstanceId = request.InstanceId, Kind = cognitionKind.Value, Origin = CognitionOrigin.NarrativeProse,
+                            Claim = quote, Confidence = .6, EvidenceRefs = ["prose:" + proposalId], ProposedBy = "narrator",
+                        });
+                    }
                 }
-                var domains = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var change in changesArray.EnumerateArray())
+                if (root.TryGetProperty("changes", out var changesArray) && changesArray.ValueKind == JsonValueKind.Array)
                 {
-                    if (!HasExactFields(change, "domain", "text")
-                        || !TryText(change.GetProperty("domain"), out var domain) || !NarrativeStateDomains.IsKnown(domain)
-                        || !domains.Add(domain) || change.GetProperty("text").ValueKind != JsonValueKind.String)
-                        return Bad("narrator_change_invalid");
-                    var text = change.GetProperty("text").GetString()!;
-                    if (text.Length > 320 || (string.IsNullOrWhiteSpace(text) && !(domain == NarrativeStateDomains.Motive && text.Length == 0)))
-                        return Bad("narrator_change_invalid");
-                    changes.Add(new NarrativeStateChange(domain, text));
-                }
-                foreach (var intention in intentionArray.EnumerateArray())
-                {
-                    if (!HasExactFields(intention, "topic", "afterSeconds", "ttlSeconds")
-                        || !TryText(intention.GetProperty("topic"), out var topic) || topic.Length > 160
-                        || !intention.GetProperty("afterSeconds").TryGetInt32(out var after) || after is < 60 or > 604800
-                        || !intention.GetProperty("ttlSeconds").TryGetInt32(out var ttl) || ttl is < 60 or > 86400)
-                        return Bad("narrator_intention_invalid");
-                    var dueAt = request.IssuedAtUtc.ToUniversalTime().AddSeconds(after);
-                    intentions.Add(new NarrativeIntent
+                    var domains = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var change in changesArray.EnumerateArray())
                     {
-                        IntentId = proposalId + "-intent-" + intentions.Count, InstanceId = request.InstanceId,
-                        Topic = topic, Status = NarrativeIntentStatus.Pending, SourceCommitId = "commit-" + proposalId,
-                        EarliestDueAtUtc = dueAt, LatestDueAtUtc = dueAt.AddSeconds(ttl), ProactiveSendPermitted = false,
-                    });
+                        if (changes.Count >= 4) break;
+                        if (change.ValueKind != JsonValueKind.Object
+                            || !change.TryGetProperty("domain", out var domainEl) || !TryText(domainEl, out var rawDomain))
+                            continue;
+                        var domain = rawDomain.Trim().ToLowerInvariant();
+                        if (!NarrativeStateDomains.IsKnown(domain) || !domains.Add(domain)) continue;
+                        if (!change.TryGetProperty("text", out var textEl) || textEl.ValueKind != JsonValueKind.String) continue;
+                        var text = textEl.GetString()!.Trim();
+                        if (text.Length > 320) text = text[..320];
+                        if (string.IsNullOrWhiteSpace(text) && domain != NarrativeStateDomains.Motive) continue;
+                        changes.Add(new NarrativeStateChange(domain, text));
+                    }
+                }
+                if (root.TryGetProperty("intentions", out var intentionArray) && intentionArray.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var intention in intentionArray.EnumerateArray())
+                    {
+                        if (intentions.Count >= 3) break;
+                        if (intention.ValueKind != JsonValueKind.Object
+                            || !intention.TryGetProperty("topic", out var topicEl) || !TryText(topicEl, out var rawTopic))
+                            continue;
+                        var topic = rawTopic.Trim();
+                        if (topic.Length > 160) topic = topic[..160];
+                        var after = intention.TryGetProperty("afterSeconds", out var afterEl) && TryReadInt32(afterEl, out var parsedAfter)
+                            ? Math.Clamp(parsedAfter, 60, 604800) : 1800;
+                        var ttl = intention.TryGetProperty("ttlSeconds", out var ttlEl) && TryReadInt32(ttlEl, out var parsedTtl)
+                            ? Math.Clamp(parsedTtl, 60, 86400) : 7200;
+                        var dueAt = request.IssuedAtUtc.ToUniversalTime().AddSeconds(after);
+                        intentions.Add(new NarrativeIntent
+                        {
+                            IntentId = proposalId + "-intent-" + intentions.Count, InstanceId = request.InstanceId,
+                            Topic = topic, Status = NarrativeIntentStatus.Pending, SourceCommitId = "commit-" + proposalId,
+                            EarliestDueAtUtc = dueAt, LatestDueAtUtc = dueAt.AddSeconds(ttl), ProactiveSendPermitted = false,
+                        });
+                    }
                 }
                 if (mode == "deferred" && intentions.Count == 0) return Bad("narrator_deferred_intention_missing");
             }
             var draft = new NarrativeDraft
             {
                 InstanceId = request.InstanceId, ConversationId = request.ConversationId, BatchId = request.BatchId,
-                ProposalId = proposalId, NarrativeProse = proseElement.GetString()!,
+                ProposalId = proposalId, NarrativeProse = prose,
                 ProcessedThrough = new ProcessedThroughSeq(request.Inputs.Count == 0
                     ? request.ProcessedThroughAtIssue.Seq : request.BatchHighestSeq),
                 PerceivedInputRefs = new PerceivedInputRefs { Refs = perceived },
@@ -299,19 +312,108 @@ public sealed class ModelNarrator(IChatModel model, int proposalVersion = 1) : I
         NarratorOutcome Bad(string detail) => NarratorOutcome.Malformed(raw, detail);
     }
 
+    internal static string? ExtractJsonPayload(string raw)
+    {
+        var text = raw.Trim();
+        // Strip hidden reasoning blocks such as <think>...</think> emitted by some reasoning models.
+        while (true)
+        {
+            var open = text.IndexOf("<think>", StringComparison.OrdinalIgnoreCase);
+            if (open < 0) break;
+            var close = text.IndexOf("</think>", open + 7, StringComparison.OrdinalIgnoreCase);
+            text = close >= 0 ? (text[..open] + text[(close + 8)..]).Trim() : text[..open].Trim();
+        }
+        if (text.StartsWith("```", StringComparison.Ordinal))
+        {
+            var firstLineEnd = text.IndexOf('\n');
+            if (firstLineEnd >= 0) text = text[(firstLineEnd + 1)..];
+            var closingFence = text.LastIndexOf("```", StringComparison.Ordinal);
+            if (closingFence >= 0) text = text[..closingFence];
+            text = text.Trim();
+        }
+        if (text.StartsWith('{') && text.EndsWith('}')) return text;
+        var start = text.IndexOf('{');
+        if (start < 0) return null;
+        var depth = 0;
+        var inString = false;
+        var escaped = false;
+        for (var i = start; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (inString)
+            {
+                if (escaped) escaped = false;
+                else if (ch == '\\') escaped = true;
+                else if (ch == '"') inString = false;
+                continue;
+            }
+            if (ch == '"') inString = true;
+            else if (ch == '{') depth++;
+            else if (ch == '}')
+            {
+                depth--;
+                if (depth == 0) return text[start..(i + 1)];
+            }
+        }
+        return null;
+    }
+
+    internal static string? ExtractSpokenReply(string prose)
+    {
+        var corner = ExtractLastQuoteSpan(prose, '「', '」');
+        if (!string.IsNullOrWhiteSpace(corner)) return corner;
+        var curly = ExtractLastQuoteSpan(prose, '“', '”');
+        return string.IsNullOrWhiteSpace(curly) ? null : curly;
+    }
+
+    private static string? ExtractLastQuoteSpan(string prose, char open, char close)
+    {
+        string? lastValid = null;
+        var cursor = 0;
+        while (cursor < prose.Length)
+        {
+            var start = prose.IndexOf(open, cursor);
+            if (start < 0) break;
+            var end = prose.IndexOf(close, start + 1);
+            if (end < 0) break;
+            var span = prose[(start + 1)..end];
+            if (!string.IsNullOrWhiteSpace(span)) lastValid = span;
+            cursor = end + 1;
+        }
+        return lastValid;
+    }
+
+    private static bool TryReadInt32(JsonElement element, out int value)
+    {
+        value = 0;
+        if (element.ValueKind == JsonValueKind.Number)
+        {
+            if (element.TryGetInt32(out value)) return true;
+            if (element.TryGetDouble(out var d) && double.IsFinite(d))
+            {
+                value = (int)Math.Clamp(Math.Round(d), int.MinValue, int.MaxValue);
+                return true;
+            }
+            return false;
+        }
+        return element.ValueKind == JsonValueKind.String
+            && int.TryParse(element.GetString()?.Trim(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out value);
+    }
+
+    private static bool TryReadInt64(JsonElement element, out long value)
+    {
+        value = 0;
+        if (element.ValueKind == JsonValueKind.Number) return element.TryGetInt64(out value);
+        return element.ValueKind == JsonValueKind.String
+            && long.TryParse(element.GetString()?.Trim(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out value);
+    }
+
     private static bool TryText(JsonElement element, out string text)
     {
         text = element.ValueKind == JsonValueKind.String ? element.GetString()! : "";
         return !string.IsNullOrWhiteSpace(text);
-    }
-
-    private static bool HasExactFields(JsonElement element, params string[] fields)
-    {
-        if (element.ValueKind != JsonValueKind.Object) return false;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var property in element.EnumerateObject())
-            if (!fields.Contains(property.Name, StringComparer.Ordinal) || !seen.Add(property.Name)) return false;
-        return seen.Count == fields.Length;
     }
 
     private sealed class InvocationClaim

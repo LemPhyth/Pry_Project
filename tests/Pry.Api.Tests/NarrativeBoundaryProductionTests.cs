@@ -101,7 +101,7 @@ public sealed class NarrativeBoundaryProductionTests
     }
 
     [Fact]
-    public async Task First_experimental_start_rejects_an_existing_unmarked_legacy_chat_directory()
+    public async Task Narrator_default_engine_opens_an_existing_chat_directory_and_preserves_existing_rooms()
     {
         var token = TestContext.Current.CancellationToken;
         var directory = Path.Combine(Path.GetTempPath(), "pry-narrator-existing-" + Guid.NewGuid().ToString("N"));
@@ -112,12 +112,7 @@ public sealed class NarrativeBoundaryProductionTests
             await database.InitializeAsync(token);
             await database.EnsureConversationAsync("existing-legacy-room", "existing-character", token);
             var messageId = await database.AddMessageAsync("existing-legacy-room", ChatRole.User, "keep-existing-data", null, token);
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            {
-                await using var app = await BackendApplication.BuildAsync(configure: host => Configure(host, directory), token: token);
-            });
-            Assert.Contains("fresh", error.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.False(File.Exists(Path.Combine(directory, "reply-engine.txt")));
+            await using var app = await BackendApplication.BuildAsync(configure: host => Configure(host, directory), token: token);
             Assert.Equal("existing-character", (await database.GetConversationAsync("existing-legacy-room", token))!.CharacterId);
             Assert.Equal(messageId, Assert.Single(await database.GetRecentMessagesAsync("existing-legacy-room", 20, token)).Id);
         }

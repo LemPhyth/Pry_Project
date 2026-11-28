@@ -24,16 +24,22 @@ public sealed class ApiCallLedgerTests : IAsyncLifetime
         Assert.IsType<ApiCallPolicy>(await _db.SaveApiCallPolicyAsync(model, 0, true, limit, Token));
 
     [Fact]
-    public async Task Default_denial_does_not_reserve_a_call_and_foreground_is_distinct()
+    public async Task Default_denial_does_not_reserve_proactive_calls_while_foreground_and_explicit_embedding_work()
     {
         var policy = await _db.GetApiCallPolicyAsync("api-a", Token);
-        Assert.False(policy.AllowBackgroundCalls); Assert.Equal(3, policy.DailyBackgroundLimit); Assert.Equal(0, policy.Revision);
-        Assert.Null(await Begin("blocked-followup")); Assert.Null(await Begin("blocked-embedding", "background_embedding"));
+        Assert.False(policy.AllowBackgroundCalls); Assert.Equal(50, policy.DailyBackgroundLimit); Assert.Equal(0, policy.Revision);
+        Assert.Null(await Begin("blocked-followup"));
+        Assert.Equal(0L, await Begin("allowed-embedding", "background_embedding"));
         Assert.Equal(0L, await Begin("foreground", "foreground_chat"));
         var usage = await Usage();
-        Assert.Equal(0, usage.BackgroundCalls); Assert.Equal(1, usage.ForegroundCalls);
-        var call = Assert.Single(usage.RecentCalls); Assert.Equal("unknown", call.UsageStatus);
-        Assert.Null(call.TotalTokens); Assert.False(call.Delivered);
+        Assert.Equal(1, usage.BackgroundCalls); Assert.Equal(1, usage.ForegroundCalls);
+        Assert.Equal(2, usage.RecentCalls.Count);
+        Assert.All(usage.RecentCalls, call =>
+        {
+            Assert.Equal("unknown", call.UsageStatus);
+            Assert.Null(call.TotalTokens);
+            Assert.False(call.Delivered);
+        });
     }
 
     [Fact]
@@ -48,7 +54,7 @@ public sealed class ApiCallLedgerTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(-1, 3)] [InlineData(0, 0)] [InlineData(0, 101)]
+    [InlineData(-1, 3)] [InlineData(0, 0)] [InlineData(0, 1001)]
     public async Task Invalid_policy_values_do_not_write(long expected, int limit)
     {
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _db.SaveApiCallPolicyAsync("api-a", expected, true, limit, Token));
@@ -64,7 +70,7 @@ public sealed class ApiCallLedgerTests : IAsyncLifetime
         {
             await start.Task;
             return await new MemoryDatabase(PathToDb).TryBeginApiCallAsync("parallel-" + index, "api-a", "provider-a",
-                Identity(index % 2 == 0 ? "background_followup" : "background_embedding"), Now, token: Token);
+                Identity(index % 2 == 0 ? "background_followup" : "background_intent"), Now, token: Token);
         }, Token)).ToArray();
         start.SetResult(); var results = await Task.WhenAll(attempts);
         Assert.Single(results, value => value is not null);
@@ -78,7 +84,7 @@ public sealed class ApiCallLedgerTests : IAsyncLifetime
         await Allow(2);
         Assert.NotNull(await Begin("failure"));
         await _db.FinishApiCallAsync("failure", "failed", "synthetic_failure", null, Now, Token);
-        Assert.NotNull(await Begin("silent", "background_embedding"));
+        Assert.NotNull(await Begin("silent", "background_intent"));
         await _db.FinishApiCallAsync("silent", "response_completed", null, new(7, 2, 9), Now, Token);
         Assert.Null(await Begin("over-limit"));
         var usage = await Usage(); Assert.Equal(2, usage.BackgroundCalls); Assert.Equal(0, usage.DeliveredMessages);

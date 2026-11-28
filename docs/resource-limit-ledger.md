@@ -23,7 +23,7 @@
 
 | 限额名 | 声明点 | 数值 | 防的用户可见后果 | 有没有判据 | 判据 |
 |---|---|---|---|---|---|
-| MessageContentMaxLength | `src/Pry.Contracts/ApiContracts.cs:196` | `20_000` | 一条超长正文（粘贴整份文档／一串脸滚键盘）直接进库：会话列表卡死、历史页翻不动、每次装配提示都拖着它跑一遍 | 有 | `tests/Pry.Api.Tests/StickerContentLengthGuardTests.cs`／`Content_accompanying_a_sticker_is_rejected_over_the_shared_limit`、`The_shared_ruler_sits_at_the_original_ceiling_and_tolerates_both_message_shapes`（含 20_000 边界与"只有一把尺"） |
+| MessageContentMaxLength | `src/Pry.Contracts/ApiContracts.cs:200` | `20_000` | 一条超长正文（粘贴整份文档／一串脸滚键盘）直接进库：会话列表卡死、历史页翻不动、每次装配提示都拖着它跑一遍 | 有 | `tests/Pry.Api.Tests/StickerContentLengthGuardTests.cs`／`Content_accompanying_a_sticker_is_rejected_over_the_shared_limit`、`The_shared_ruler_sits_at_the_original_ceiling_and_tolerates_both_message_shapes`（含 20_000 边界与"只有一把尺"） |
 | MaxCharacters | `src/Pry.Core/TurnTaking/AttachmentTextExtractor.cs:10` | `2_200` | 附件正文原样塞进提示：一个 3 万字的 txt 把上下文窗口吃光，模型开始胡言或整轮失败 | 有 | `tests/Pry.Core.Tests/AttachmentLimitTests.cs`／`A_valid_docx_still_extracts_its_body_text`（截断形状与放行形状各半） |
 | MaxDocxDecompressedBytes | `src/Pry.Core/TurnTaking/AttachmentTextExtractor.cs:14` | `8L * 1024 * 1024`（8 MiB） | 一个几百 KB 的 docx 解出几个 GB（zip 炸弹）：后端内存打满、整个应用卡死 | 有 | `AttachmentLimitTests.cs`／`An_oversized_decompressed_document_is_rejected_and_leaks_no_partial_body` |
 | MaxDocxCompressionRatio | `src/Pry.Core/TurnTaking/AttachmentTextExtractor.cs:15` | `100` | 同上，从压缩比这一侧拦（还没解完就先看出形状不对） | 有 | `AttachmentLimitTests.cs`／`A_high_compression_ratio_is_rejected` |

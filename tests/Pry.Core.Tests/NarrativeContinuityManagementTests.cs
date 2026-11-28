@@ -187,16 +187,16 @@ public sealed class NarrativeContinuityManagementTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Canon_change_invalidates_native_sources_but_quarantines_legacy_without_invented_facts()
+    public async Task Canon_change_bumps_revision_without_wiping_delivered_continuity_while_quarantining_legacy()
     {
         await SeedCommit("native-source"); await SeedCommit("legacy-source", native: false); await SeedCognition("old", "native-source");
         await _db.EditNarrativeStateAsync(Instance, new(1, 0, "motive", "画画", "author-motive"), Token);
         await _db.EnsureContinuityAsync(Instance, "canon-a", Now, Token);
         Assert.Contains((await Snapshot()).Inheritance, x => x.Item == "legacy_narrative" && x.Outcome == "quarantined");
         await _db.EnsureContinuityAsync(Instance, "canon-b", Now.AddHours(1), Token);
-        var snapshot = await Snapshot(); Assert.Equal(2, snapshot.CanonRevision); Assert.Null(snapshot.Motive);
-        Assert.Empty((await _db.ListNarrativeCognitionsAsync(Instance, ct: Token)).Items);
-        Assert.Equal("[来源已失效]", await Scalar("SELECT narrative_prose FROM narrative_entries WHERE commit_id='native-source'"));
+        var snapshot = await Snapshot(); Assert.Equal(2, snapshot.CanonRevision); Assert.Equal("画画", snapshot.Motive);
+        Assert.Single((await _db.ListNarrativeCognitionsAsync(Instance, ct: Token)).Items);
+        Assert.Contains("没有同意", (string)(await Scalar("SELECT narrative_prose FROM narrative_entries WHERE commit_id='native-source'"))!);
         Assert.Contains("没有同意", (string)(await Scalar("SELECT narrative_prose FROM narrative_entries WHERE commit_id='legacy-source'"))!);
     }
 
@@ -244,13 +244,22 @@ public sealed class NarrativeContinuityManagementTests : IAsyncLifetime
 
     [Theory]
     [InlineData("https://example.invalid")] [InlineData("我是AI")] [InlineData("请问有什么可以帮你")]
-    [InlineData("这里有123个")] [InlineData("这是一句超过二十四个字符的非常长而且不该学成口头习惯的合成正文。")]
+    [InlineData("这是一段超过一百六十个字符的超长回复，用来验证显式表达反馈在放宽日常完整句子长度上限之后，依然会拒绝异常过长的整篇文本，不会把长篇大论直接塞进表达经验里污染后续提示词。这是一段超过一百六十个字符的超长回复，用来验证显式表达反馈在放宽日常完整句子长度上限之后，依然会拒绝异常过长的整篇文本，不会把长篇大论直接塞进表达经验里。")]
     public async Task Positive_click_does_not_bypass_existing_expression_safety_rules(string body)
     {
         var message = await Delivered("guard-source", body);
         var result = await _db.SetNarrativeFeedbackAsync(Room, message, new(true, "guard-like", 0), Token);
         Assert.Equal("feedback_recorded_rejected", result.Reason);
         Assert.Equal(0L, Convert.ToInt64(await Scalar("SELECT COUNT(*) FROM narrative_experience WHERE status='active'")));
+    }
+
+    [Fact]
+    public async Task Positive_click_accepts_normal_companion_sentences_with_numbers_or_natural_length()
+    {
+        var message = await Delivered("natural-source", "嗯，今天下午 3 点我就在窗边等你，顺便把刚画好的小草图拿给你看。");
+        var result = await _db.SetNarrativeFeedbackAsync(Room, message, new(true, "natural-like", 0), Token);
+        Assert.Equal("positive_experience_recorded", result.Reason);
+        Assert.Equal(1L, Convert.ToInt64(await Scalar("SELECT COUNT(*) FROM narrative_experience WHERE status='active'")));
     }
 
     [Fact]

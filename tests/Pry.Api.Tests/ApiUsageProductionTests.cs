@@ -21,7 +21,7 @@ public sealed class ApiUsageProductionTests
     {
         await using var f = await Fixture.CreateAsync(allowApi: false);
         var before = await Usage(f);
-        Assert.False(before.Policy.AllowBackgroundCalls); Assert.Equal(3, before.Policy.DailyBackgroundLimit);
+        Assert.False(before.Policy.AllowBackgroundCalls); Assert.Equal(50, before.Policy.DailyBackgroundLimit);
         Assert.Equal(1, before.ForegroundCalls); Assert.Equal(0, before.BackgroundCalls);
         Assert.Equal(1, before.UnknownUsageCalls); Assert.Null(Assert.Single(before.RecentCalls).TotalTokens);
         await f.RegisterAsync(f.ScheduleRequest(f.SourceId, "default-api-denial"));
@@ -72,7 +72,7 @@ public sealed class ApiUsageProductionTests
         var current = (await Usage(f)).Policy;
         using var stale = await f.Http.PutAsJsonAsync("api/v1/models/intent-test/api-call-policy", new SaveApiCallPolicyRequest(current.Revision - 1, false, 1), Token);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
-        using var invalid = await f.Http.PutAsJsonAsync("api/v1/models/intent-test/api-call-policy", new SaveApiCallPolicyRequest(current.Revision, true, 101), Token);
+        using var invalid = await f.Http.PutAsJsonAsync("api/v1/models/intent-test/api-call-policy", new SaveApiCallPolicyRequest(current.Revision, true, 1001), Token);
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         Assert.Equal(current, (await Usage(f)).Policy);
     }
@@ -213,23 +213,16 @@ public sealed class ApiUsageProductionTests
     }
 
     [Fact]
-    public async Task Remote_embedding_without_permission_has_zero_outbound_calls_then_records_its_own_usage_when_authorized()
+    public async Task Explicit_remote_embedding_works_independently_of_proactive_permission_and_records_its_own_usage()
     {
         await using var f = await Fixture.CreateAsync(); await f.ConfigureEmbeddingAsync();
         using var memory = await f.Http.PostAsJsonAsync("api/v1/memories", new CreateMemoryRequest(f.CharacterId, "preference", "用户喜欢合成水果", "", .8), Token);
         Assert.Equal(HttpStatusCode.Created, memory.StatusCode);
-        using var denied = await f.Http.PostAsync("api/v1/memory/embedding/reindex", null, Token);
-        Assert.True(denied.IsSuccessStatusCode);
-        await f.WaitUntilAsync(async () => (await f.Http.GetFromJsonAsync<EmbeddingStatusResponse>("api/v1/memory/embedding", Token))!.State == "degraded", "embedding denied");
-        var status = (await f.Http.GetFromJsonAsync<EmbeddingStatusResponse>("api/v1/memory/embedding", Token))!;
-        Assert.Equal("api_background_disabled", status.ErrorCode); Assert.Equal(0, Volatile.Read(ref f.EmbeddingCalls));
-        Assert.Equal(0, (await Usage(f, "embedding-test")).BackgroundCalls);
-        await f.SaveApiPolicyAsync(true, 1, "embedding-test");
-        using var allowed = await f.Http.PostAsync("api/v1/memory/embedding/reindex", null, Token);
-        Assert.True(allowed.IsSuccessStatusCode);
+        using var reindex = await f.Http.PostAsync("api/v1/memory/embedding/reindex", null, Token);
+        Assert.True(reindex.IsSuccessStatusCode);
         await f.WaitUntilAsync(async () => (await Usage(f, "embedding-test")).RecentCalls.Any(x => x.CompletedAtUtc is not null), "embedding call completed");
         var usage = await Usage(f, "embedding-test"); Assert.Equal(1, Volatile.Read(ref f.EmbeddingCalls));
-        Assert.Equal(1, usage.BackgroundCalls); Assert.Equal(0, usage.BackgroundRemaining); Assert.Equal(3, usage.KnownTotalTokens);
+        Assert.Equal(1, usage.BackgroundCalls); Assert.Equal(3, usage.KnownTotalTokens);
         var call = Assert.Single(usage.RecentCalls); Assert.Equal("background_embedding", call.Purpose); Assert.Equal("provider", call.UsageStatus);
         Assert.False(call.Delivered); Assert.Equal(0, (await Usage(f)).BackgroundCalls);
     }

@@ -20,9 +20,9 @@ public sealed class NarrativeBackgroundBudgetBoundaryTests : IAsyncLifetime
     private async Task Allow(int limit, string model = "model") => Assert.NotNull(await _db.SaveApiCallPolicyAsync(model, 0, true, limit, Token));
 
     [Theory]
-    [InlineData(ApiCallPurposes.BackgroundFollowup)] [InlineData(ApiCallPurposes.BackgroundEmbedding)]
+    [InlineData(ApiCallPurposes.BackgroundFollowup)]
     [InlineData(ApiCallPurposes.BackgroundIntent)] [InlineData(ApiCallPurposes.BackgroundScene)]
-    public async Task Every_background_kind_requires_its_own_explicit_model_permission(string purpose)
+    public async Task Every_proactive_background_kind_requires_its_own_explicit_model_permission(string purpose)
     {
         Assert.Null(await Begin("denied", purpose));
         var usage = await _db.GetApiUsageAsync("model", Day, Day.AddDays(1), Token);
@@ -30,13 +30,15 @@ public sealed class NarrativeBackgroundBudgetBoundaryTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Four_background_purposes_share_one_atomic_model_cap_across_rooms_and_characters()
+    public async Task Proactive_background_purposes_share_one_atomic_model_cap_while_embedding_remains_independent()
     {
-        await Allow(3);
-        var purposes = new[] { ApiCallPurposes.BackgroundFollowup, ApiCallPurposes.BackgroundEmbedding, ApiCallPurposes.BackgroundIntent, ApiCallPurposes.BackgroundScene };
+        await Allow(2);
+        var purposes = new[] { ApiCallPurposes.BackgroundFollowup, ApiCallPurposes.BackgroundIntent, ApiCallPurposes.BackgroundScene };
         var results = await Task.WhenAll(purposes.Select((purpose, index) => Begin("call-" + index, purpose, "room-" + index, "character-" + index)));
-        Assert.Equal(3, results.Count(x => x.HasValue)); Assert.Single(results, x => x is null);
+        Assert.Equal(2, results.Count(x => x.HasValue)); Assert.Single(results, x => x is null);
         Assert.Null(await Begin("over", ApiCallPurposes.BackgroundScene, "new-room", "new-character"));
+        // Explicit user-configured embedding stays unblocked by proactive caps while still recorded in the ledger.
+        Assert.NotNull(await Begin("embed", ApiCallPurposes.BackgroundEmbedding, "room-e", "character-e"));
         var usage = await _db.GetApiUsageAsync("model", Day, Day.AddDays(1), Token);
         Assert.Equal(3, usage.BackgroundCalls); Assert.Equal(0, usage.ForegroundCalls);
         Assert.Equal(3, usage.UnknownUsageCalls); Assert.All(usage.RecentCalls, x => Assert.Null(x.TotalTokens));

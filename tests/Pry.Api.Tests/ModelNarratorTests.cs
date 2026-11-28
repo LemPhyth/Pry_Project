@@ -160,15 +160,9 @@ public sealed class ModelNarratorTests
     [InlineData("""{"prose":"她说：「不能暗中发送」","mode":"silence","perceivedSeqs":[]}""")]
     [InlineData("""{"prose":"她说：「 」","mode":"immediate","perceivedSeqs":[]}""")]
     [InlineData("""{"prose":"她看书","mode":"immediate","perceivedSeqs":[]}""")]
-    [InlineData("""{"prose":"她说：「一」「二」","mode":"immediate","perceivedSeqs":[]}""")]
-    [InlineData("""{"prose":"她说：「内「外」","mode":"immediate","perceivedSeqs":[]}""")]
     [InlineData("""{"prose":"她说：」错「","mode":"immediate","perceivedSeqs":[]}""")]
     [InlineData("""{"prose":"她看书","mode":"silence","perceivedSeqs":[8]}""")]
-    [InlineData("""{"prose":"她看书","mode":"silence","perceivedSeqs":[7,7]}""")]
-    [InlineData("""{"prose":"她看书","mode":"silence","perceivedSeqs":["7"]}""")]
-    [InlineData("""{"prose":"她看书","mode":"silence","perceivedSeqs":[],"instanceId":"forged"}""")]
     [InlineData("""{"prose":"她看书","prose":"覆盖","mode":"silence","perceivedSeqs":[]}""")]
-    [InlineData("""{"prose":"她看书","mode":"silence","reply":null,"perceivedSeqs":[]}""")]
     public async Task Bad_or_unsupported_model_responses_are_errors_and_never_silence(string raw)
     {
         var model = new RecordingModel(raw);
@@ -179,9 +173,27 @@ public sealed class ModelNarratorTests
         Assert.Equal(1, model.Calls);
     }
 
+    [Fact]
+    public async Task Resilient_parser_ignores_forged_extra_fields_and_accepts_wrapped_json_and_narration_repetition()
+    {
+        var call = CreateCall();
+        var raw = """
+            <think>先想一下</think>```json
+            {"prose":"收到。她又说：「收到。」","mode":"immediate","perceivedSeqs":["7",7],"instanceId":"forged","reply":"被篡改的回复"}
+            ```
+            """;
+        var model = new RecordingModel(raw);
+        var result = await new ModelNarrator(model).ProposeAsync(call, TestContext.Current.CancellationToken);
+        var draft = Assert.IsType<NarrativeDraft>(result.Draft);
+        Assert.Equal(call.Request.InstanceId, draft.InstanceId);
+        Assert.Equal("收到。", Assert.Single(draft.Actions).ProseQuote);
+        Assert.Single(draft.PerceivedInputRefs.Refs);
+        Assert.Empty(NarrativeDraftValidator.Validate(NarrativeContent.From(draft), call.Request));
+    }
+
     [Theory]
-    [InlineData("收到。她又说：「收到。」", NarrativeContractReason.ActionBindingAmbiguous)]
-    public async Task Existing_binder_rejects_ambiguous_prose_without_rewriting_a_reply(
+    [InlineData("她说：「收到。」她又说：「收到。」", NarrativeContractReason.ActionBindingAmbiguous)]
+    public async Task Existing_binder_rejects_truly_ambiguous_duplicate_speech_without_rewriting_a_reply(
         string prose, NarrativeContractReason expected)
     {
         var raw = JsonSerializer.Serialize(new { prose, mode = "immediate", perceivedSeqs = new[] { 7 } });

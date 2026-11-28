@@ -28,8 +28,8 @@ public sealed class ApiUsageService(MemoryDatabase database, BackendRuntime runt
     public async Task<ApiCallPolicyResponse> SaveAsync(string modelId, SaveApiCallPolicyRequest request, CancellationToken token)
     {
         RequireRemote(modelId);
-        if (request.ExpectedRevision < 0 || request.DailyBackgroundLimit is < 1 or > 100)
-            throw new ApiValidationException("dailyBackgroundLimit", "每日后台API尝试上限须为1至100，版本号不能为负。");
+        if (request.ExpectedRevision < 0 || request.DailyBackgroundLimit is < 1 or > 1000)
+            throw new ApiValidationException("dailyBackgroundLimit", "每日后台API尝试上限须为1至1000，版本号不能为负。");
         using var state = await operations.EnterStateAsync(token);
         var saved = await database.SaveApiCallPolicyAsync(modelId, request.ExpectedRevision, request.AllowBackgroundCalls,
             request.DailyBackgroundLimit, token) ?? throw new InteractionRejectedException("revision_conflict", "API许可已被修改，请重新读取后确认。");

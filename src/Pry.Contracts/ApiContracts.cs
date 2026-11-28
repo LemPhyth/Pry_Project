@@ -104,6 +104,7 @@ public sealed record ModelProfileResponse(string Id, string DisplayName, string 
     public bool Available { get; init; } = true;
     public IReadOnlyList<string> Tags { get; init; } = [];
     public bool SelectedForEmbedding { get; init; }
+    public bool HasApiKey { get; init; }
 }
 public sealed record ModelScanResponse(int FoundCount, int AddedCount, IReadOnlyList<ModelProfileResponse> Models);
 public sealed record UpdateModelTagsRequest(IReadOnlyList<string>? Tags);
@@ -129,10 +130,13 @@ public sealed record SaveCustomModelRequest(string DisplayName, string Provider,
     int MaxOutputTokens, double Temperature, int GpuLayers, string ComputeDevice, bool EnableThinking)
 {
     public IReadOnlyList<string>? Tags { get; init; }
+    public string? ApiKey { get; init; }
+    public bool ClearApiKey { get; init; }
 }
 public sealed record SaveNetworkModelRequest(string DisplayName, string ModelName, string BaseUrl,
     ModelCapabilities Capabilities, int ContextSize, int MaxOutputTokens, double Temperature, int GpuLayers,
-    string ComputeDevice, bool EnableThinking, IReadOnlyList<string>? Tags);
+    string ComputeDevice, bool EnableThinking, IReadOnlyList<string>? Tags, string? ApiKey = null,
+    bool ClearApiKey = false);
 public sealed record CreateMemoryRequest(string CharacterId, string Kind, string Summary, string Tags, double Importance = 0.5, long? SourceMessageId = null);
 public sealed record UpdateMemoryRequest(string Kind, string Summary, string Tags, double Importance);
 public sealed record InteractionReplyPresetDto(string Id, string Text, bool Enabled, double Weight);

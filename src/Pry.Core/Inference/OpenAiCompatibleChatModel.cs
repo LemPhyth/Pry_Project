@@ -29,8 +29,6 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
             && endpoint.Scheme == Uri.UriSchemeHttps
             && string.Equals(endpoint.Host, "api.deepseek.com", StringComparison.OrdinalIgnoreCase);
         var thinking = options?.EnableThinking ?? profile.EnableThinking;
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{profile.BaseUrl.TrimEnd('/')}/chat/completions");
-        if (!string.IsNullOrWhiteSpace(profile.ApiKey)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", profile.ApiKey);
         var payloadMessages = new List<object> { new { role = "system", content = systemPrompt } };
         foreach (var message in messages)
         {
@@ -49,43 +47,98 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
             }
             else payloadMessages.Add(new { role, content = message.Content });
         }
-        var payload = new Dictionary<string, object?>
+        bool hasOptionalExtensions;
+        HttpRequestMessage BuildRequest(bool includeExtensions, out bool addedOptionalExtensions)
         {
-            ["model"] = profile.ModelName,
-            ["messages"] = payloadMessages,
-            ["stream"] = true,
-            ["temperature"] = profile.Temperature,
-            ["max_tokens"] = Math.Clamp(options?.MaxOutputTokens ?? profile.MaxOutputTokens,
-                1, Math.Max(1, profile.MaxOutputTokens))
-        };
-        if (profile.TopP is { } topP) payload["top_p"] = topP;
-        if (localLlama)
-        {
-            payload["chat_template_kwargs"] = new { enable_thinking = thinking };
-            if (profile.TopK is { } topK) payload["top_k"] = topK;
-            if (profile.MinP is { } minP) payload["min_p"] = minP;
-            if (profile.RepetitionPenalty is { } repetitionPenalty) payload["repetition_penalty"] = repetitionPenalty;
+            addedOptionalExtensions = false;
+            var req = new HttpRequestMessage(HttpMethod.Post, $"{profile.BaseUrl.TrimEnd('/')}/chat/completions");
+            if (!string.IsNullOrWhiteSpace(profile.ApiKey))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", profile.ApiKey);
+            var payload = new Dictionary<string, object?>
+            {
+                ["model"] = profile.ModelName,
+                ["messages"] = payloadMessages,
+                ["stream"] = true,
+                ["temperature"] = profile.Temperature,
+                ["max_tokens"] = Math.Clamp(options?.MaxOutputTokens ?? profile.MaxOutputTokens,
+                    1, Math.Max(1, profile.MaxOutputTokens))
+            };
+            if (profile.TopP is { } topP) payload["top_p"] = topP;
+            if (localLlama)
+            {
+                payload["chat_template_kwargs"] = new { enable_thinking = thinking };
+                if (profile.TopK is { } topK) payload["top_k"] = topK;
+                if (profile.MinP is { } minP) payload["min_p"] = minP;
+                if (profile.RepetitionPenalty is { } repetitionPenalty) payload["repetition_penalty"] = repetitionPenalty;
+            }
+            if (!deepSeek && profile.PresencePenalty is { } presencePenalty) payload["presence_penalty"] = presencePenalty;
+            if (includeExtensions)
+            {
+                if (deepSeek)
+                {
+                    payload["thinking"] = new { type = thinking ? "enabled" : "disabled" };
+                    addedOptionalExtensions = true;
+                }
+                if (deepSeek || options?.UsageObserver is not null)
+                {
+                    payload["stream_options"] = new { include_usage = true };
+                    addedOptionalExtensions = true;
+                }
+                // llama.cpp's schema grammar can deadlock the final-content phase of reasoning models.
+                // The planning prompt still requests JSON; keep server-side schema enforcement for instruct models.
+                if (options?.StructuredReplyPlan == true && !thinking)
+                {
+                    payload["response_format"] = ReplyPlanResponseFormat.Value;
+                    addedOptionalExtensions = true;
+                }
+                if (options?.StructuredNarrative == true && localLlama && !thinking)
+                {
+                    payload["response_format"] = options.NarrativeProposalVersion == 2 ? NarrativeResponseFormatV2 : NarrativeResponseFormat;
+                    addedOptionalExtensions = true;
+                }
+                if (!localLlama && (options?.StructuredNarrative == true && (deepSeek || !thinking)
+                    || deepSeek && options?.StructuredReplyPlan == true))
+                {
+                    payload["response_format"] = new { type = "json_object" };
+                    addedOptionalExtensions = true;
+                }
+            }
+            req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            return req;
         }
-        if (!deepSeek && profile.PresencePenalty is { } presencePenalty) payload["presence_penalty"] = presencePenalty;
-        if (deepSeek) payload["thinking"] = new { type = thinking ? "enabled" : "disabled" };
-        if (deepSeek || options?.UsageObserver is not null) payload["stream_options"] = new { include_usage = true };
-        // llama.cpp's schema grammar can deadlock the final-content phase of reasoning models.
-        // The planning prompt still requests JSON; keep server-side schema enforcement for instruct models.
-        if (options?.StructuredReplyPlan == true && !thinking)
-            payload["response_format"] = ReplyPlanResponseFormat.Value;
-        if (options?.StructuredNarrative == true && localLlama && !thinking)
-            payload["response_format"] = options.NarrativeProposalVersion == 2 ? NarrativeResponseFormatV2 : NarrativeResponseFormat;
-        if (deepSeek && (options?.StructuredNarrative == true || options?.StructuredReplyPlan == true))
-            payload["response_format"] = new { type = "json_object" };
-        request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         HttpResponseMessage response;
-        try
+        using (var request = BuildRequest(includeExtensions: true, out hasOptionalExtensions))
         {
-            response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            try
+            {
+                response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                throw Classify(ex, cancellationToken);
+            }
         }
-        catch (Exception ex)
+        if (!localLlama && response.StatusCode == System.Net.HttpStatusCode.BadRequest && hasOptionalExtensions)
         {
-            throw Classify(ex, cancellationToken);
+            var initialError = await FromErrorResponseAsync(response, cancellationToken);
+            if (initialError.Code != ProviderErrorCodes.ContextOverflow)
+            {
+                response.Dispose();
+                using var fallbackRequest = BuildRequest(includeExtensions: false, out _);
+                try
+                {
+                    response = await httpClient.SendAsync(fallbackRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    throw Classify(ex, cancellationToken);
+                }
+            }
+            else
+            {
+                response.Dispose();
+                throw initialError;
+            }
         }
         using (response)
         {
@@ -114,7 +167,11 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
                     throw Classify(ex, cancellationToken);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                if (json is null) throw Invalid("Stream ended before its completion marker.");
+                if (json is null)
+                {
+                    if (finishedChoice && hasContent) yield break;
+                    throw Invalid("Stream ended before its completion marker.");
+                }
                 if (json == "[DONE]")
                 {
                     if (!hasContent) throw Invalid("Stream completed without non-whitespace content.");
@@ -134,18 +191,13 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
                 // Billing is independent of whether the final content is usable (length, refusal, bad shape).
                 // A valid provider usage report must survive that later failure.
                 var frameUsage = ParseUsage(document.RootElement);
-                if (frameUsage is { } usage)
+                if (frameUsage is { } usage && reportedUsage != usage)
                 {
-                    if (reportedUsage is not null && reportedUsage != usage)
-                        throw Invalid("Conflicting repeated usage.");
-                    if (reportedUsage is null)
-                    {
-                        reportedUsage = usage;
-                        // The host owns persistence. Do not swallow an observer failure or retry a request.
-                        options?.UsageObserver?.Invoke(usage);
-                    }
+                    reportedUsage = usage;
+                    // The host owns persistence. Do not swallow an observer failure or retry a request.
+                    options?.UsageObserver?.Invoke(usage);
                 }
-                var frame = ParseFrame(document.RootElement, frameUsage is not null);
+                var frame = ParseFrame(document.RootElement);
                 if (finishedChoice && !string.IsNullOrEmpty(frame.Content))
                     throw Invalid("Content followed a terminal choice.");
                 finishedChoice |= frame.Finished;
@@ -281,29 +333,24 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
     private ChatUsageReport? ParseUsage(JsonElement root)
     {
         RequireObject(root);
-        if (root.TryGetProperty("usage", out var value) && value.ValueKind != JsonValueKind.Null)
-        {
-            RequireObject(value);
-            var prompt = UsageValue(value, "prompt_tokens");
-            var completion = UsageValue(value, "completion_tokens");
-            var total = UsageValue(value, "total_tokens");
-            if (prompt > long.MaxValue - completion || prompt + completion != total)
-                throw Invalid("Inconsistent usage totals.");
-            return new(prompt, completion, total);
-        }
-        return null;
+        if (!root.TryGetProperty("usage", out var value) || value.ValueKind != JsonValueKind.Object)
+            return null;
+        var hasPrompt = TryUsageValue(value, "prompt_tokens", out var prompt);
+        var hasCompletion = TryUsageValue(value, "completion_tokens", out var completion);
+        var hasTotal = TryUsageValue(value, "total_tokens", out var total);
+        if (!hasPrompt && !hasCompletion && !hasTotal) return null;
+        var sum = prompt <= long.MaxValue - completion ? prompt + completion : long.MaxValue;
+        var normalizedTotal = hasTotal && (total >= sum || (!hasPrompt && !hasCompletion)) ? total : sum;
+        return new(prompt, completion, normalizedTotal);
     }
 
-    private StreamFrame ParseFrame(JsonElement root, bool hasUsage)
+    private StreamFrame ParseFrame(JsonElement root)
     {
         if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
             throw StreamError(error);
         if (!root.TryGetProperty("choices", out var choices))
-        {
-            if (hasUsage) return new(null, false);
-            throw Invalid("Stream frame omitted choices and usage.");
-        }
-        if (choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() > 1)
+            return new(null, false);
+        if (choices.ValueKind != JsonValueKind.Array)
             throw Invalid("Invalid stream choices.");
         if (choices.GetArrayLength() == 0) return new(null, false);
         var choice = choices[0];
@@ -315,14 +362,16 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
         if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)
         {
             if (reason.ValueKind != JsonValueKind.String) throw Invalid("Invalid finish reason.");
-            if (reason.GetString() != "stop") throw Invalid("Generation did not finish with a complete text answer.");
-            finished = true;
+            var reasonText = reason.GetString();
+            if (!string.IsNullOrEmpty(reasonText))
+            {
+                if (reasonText is not ("stop" or "end_turn" or "eos"))
+                    throw Invalid("Generation did not finish with a complete text answer.");
+                finished = true;
+            }
         }
-        if (!choice.TryGetProperty("delta", out var delta))
-        {
-            if (finished) return new(null, true);
-            throw Invalid("Stream choice omitted its delta.");
-        }
+        if (!choice.TryGetProperty("delta", out var delta) || delta.ValueKind == JsonValueKind.Null)
+            return new(null, finished);
         RequireObject(delta);
         if (delta.TryGetProperty("tool_calls", out var tools) && tools.ValueKind != JsonValueKind.Null
             && (tools.ValueKind != JsonValueKind.Array || tools.GetArrayLength() > 0))
@@ -333,11 +382,13 @@ public sealed class OpenAiCompatibleChatModel(HttpClient httpClient, ModelProfil
         return new(content.GetString(), finished);
     }
 
-    private long UsageValue(JsonElement usage, string name)
+    private static bool TryUsageValue(JsonElement usage, string name, out long number)
     {
-        if (!usage.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.Number
-            || !value.TryGetInt64(out var number) || number < 0) throw Invalid("Invalid token usage.");
-        return number;
+        number = 0;
+        return usage.TryGetProperty(name, out var value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt64(out number)
+            && number >= 0;
     }
 
     private void RequireObject(JsonElement value)

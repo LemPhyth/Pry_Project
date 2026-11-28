@@ -23,7 +23,7 @@ internal sealed class NarrativeLifeSettingsPanel : UserControl
         refresh.Click += async (_, _) => await LoadAsync();
         _save.Click += async (_, _) => await SaveAsync();
         Content = new StackPanel { Spacing = 12, Children = { PryUi.Heading("角色独立生活"),
-            PryUi.Hint("只适用于新叙事。近况推进可以只更新角色世界，不发送消息。此开关不会开启主动联系或后台 API；使用远端模型仍须独立许可与额度。"),
+            PryUi.Hint("近况推进可以只更新角色世界，不发送消息。此开关不会开启主动联系或后台 API；使用远端模型仍须独立许可与额度。"),
             _enabled, PryUi.Field("场景评估间隔（秒，60 至 604800）", _interval),
             PryUi.Actions(refresh, _save), _status, _error } };
         AttachedToVisualTree += async (_, _) => await LoadAsync();
@@ -59,7 +59,15 @@ internal sealed class NarrativeLifeSettingsPanel : UserControl
             _pendingSave = null;
             _status.Text = "独立生活设置已保存；主动联系与后台 API 许可未联动。"; _error.IsVisible = false;
         }
-        catch (Exception ex) { _policy = null; _status.Text = "保存未确认；编辑内容保留，请先重新读取核对，不会自动重试。"; ShowError(ex); }
+        catch (Exception ex)
+        {
+            var conflict = ex is PryBackendException { StatusCode: System.Net.HttpStatusCode.Conflict };
+            if (conflict) _policy = null;
+            _status.Text = conflict
+                ? "设置已被其他操作更新；编辑内容保留，请先重新读取后核对。"
+                : "保存失败；编辑内容保留，可再次点击保存或重新读取核对。";
+            ShowError(ex);
+        }
         finally { _save.IsEnabled = _policy is not null; }
     }
     private void ShowError(Exception ex) { _error.Child = NoticeContentFactory.Create(ex).Content; _error.IsVisible = true; }

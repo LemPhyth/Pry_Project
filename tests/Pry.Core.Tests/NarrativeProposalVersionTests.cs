@@ -67,14 +67,17 @@ public sealed class NarrativeProposalVersionTests
     }
 
     [Theory]
-    [InlineData("local-llama", true)] [InlineData("openai-compatible", false)]
-    public async Task V2_does_not_add_local_schema_to_reasoning_or_generic_remote(string provider, bool thinking)
+    [InlineData("local-llama", true, null)] [InlineData("openai-compatible", true, null)]
+    [InlineData("openai-compatible", false, "json_object")]
+    public async Task V2_does_not_add_local_schema_to_reasoning_and_uses_json_object_for_non_thinking_remote(
+        string provider, bool thinking, string? expectedType)
     {
         using var handler = new CaptureHandler();
         await Invoke(handler, provider, "http://127.0.0.1:1/v1", new(StructuredNarrative: true, EnableThinking: thinking)
             { NarrativeProposalVersion = 2 });
         using var json = JsonDocument.Parse(handler.Body);
-        Assert.False(json.RootElement.TryGetProperty("response_format", out _));
+        Assert.Equal(expectedType is not null, json.RootElement.TryGetProperty("response_format", out var format));
+        if (expectedType is not null) Assert.Equal(expectedType, format.GetProperty("type").GetString());
         Assert.Equal(1, handler.Calls);
     }
 

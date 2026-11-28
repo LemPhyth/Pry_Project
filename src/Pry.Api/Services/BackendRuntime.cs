@@ -9,7 +9,7 @@ namespace Pry.Api.Services;
 public sealed class BackendRuntime(IConfiguration configuration, ModelProcessRegistry registry,
     ILogger<BackendRuntime> logger, ModelPerformancePolicy? performancePolicy = null,
     LocalModelDiscoveryService? modelDiscovery = null, ModelCallTracker? callTracker = null,
-    Pry.Api.Logging.LogRedactor? logRedactor = null) : IHostedService
+    Pry.Api.Logging.LogRedactor? logRedactor = null, LocalCredentialStore? credentials = null) : IHostedService
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
@@ -160,17 +160,15 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
                 .Select(ResolveProfile).ToDictionary(x => x.Id, StringComparer.Ordinal);
             var textId = ActiveTextModelId ?? throw new InvalidOperationException("未配置文字模型。");
             if (!profiles.TryGetValue(textId, out var textProfile)) throw new InvalidOperationException($"找不到文字模型配置 {textId}。");
-            if (textProfile.Provider != "local-llama" && Uri.TryCreate(textProfile.BaseUrl, UriKind.Absolute, out var remoteUri)
-                && remoteUri.Host.Equals("api.deepseek.com", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(textProfile.ApiKey))
-                throw new Pry.Core.Inference.ModelProviderException("provider_auth", "本机缺少此DeepSeek模型的进程凭据，请使用受保护的隔离启动入口。", false);
             var serverPath = ResolveAssetPath(_settings.LlamaServerPath);
-            var textHandle = await registry.GetAsync(serverPath, textProfile, _lifetime.Token);
+            using var startupCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, token);
+            var textHandle = await registry.GetAsync(serverPath, textProfile, startupCts.Token);
             _activeTextHandle = textHandle;
             ModelHandle? visionHandle = null;
             if (ActiveVisionModelId is { } visionId)
             {
                 if (visionId == textId) visionHandle = textHandle;
-                else if (profiles.TryGetValue(visionId, out var visionProfile)) visionHandle = await registry.GetAsync(serverPath, visionProfile, _lifetime.Token);
+                else if (profiles.TryGetValue(visionId, out var visionProfile)) visionHandle = await registry.GetAsync(serverPath, visionProfile, startupCts.Token);
             }
             var models = visionHandle is null || ReferenceEquals(visionHandle, textHandle)
                 ? new[] { textHandle.Model }
@@ -178,6 +176,11 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
             var router = new ModelRouter(models.Select(m => callTracker?.Wrap(m) ?? m), textId, visionHandle?.Model.Profile.Id);
             _components = new RuntimeComponents(router, Stickers, _characters);
             _state = "ready"; return _components;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested && !_lifetime.IsCancellationRequested)
+        {
+            _state = "ready";
+            throw;
         }
         catch (Exception ex) { _error = ex; _state = "failed"; throw; }
         finally { _gate.Release(); }
@@ -193,9 +196,18 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
         return null;
     }
 
+    public bool HasApiKey(ModelProfile profile)
+    {
+        if (profile.Provider == "local-llama") return false;
+        var envKey = Environment.GetEnvironmentVariable($"PRY_API_KEY_{profile.Id.Replace('-', '_').ToUpperInvariant()}");
+        return !string.IsNullOrWhiteSpace(envKey) || (credentials?.HasApiKey(profile.Id) ?? false);
+    }
+
     private ModelProfile ResolveProfile(ModelProfile profile)
     {
         var credential = Environment.GetEnvironmentVariable($"PRY_API_KEY_{profile.Id.Replace('-', '_').ToUpperInvariant()}");
+        if (string.IsNullOrWhiteSpace(credential) && profile.Provider != "local-llama")
+            credential = credentials?.GetApiKey(profile.Id);
         logRedactor?.RegisterSecret(credential);
         var tuning = _preferences.ModelTunings.TryGetValue(profile.Id, out var value) ? value : null;
         profile = tuning is null ? profile : profile with

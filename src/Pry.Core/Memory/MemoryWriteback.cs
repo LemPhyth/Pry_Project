@@ -19,7 +19,7 @@ public sealed class ExplicitFactExtractor : IMemoryCandidateExtractor
     // framing declarations and other text are not silently skipped to mine a later apparent assertion.
     private static readonly Regex RecipientQuestion = new(@"\A你[^我。.!！?？]{0,80}[?？]\z",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
-    private static readonly string[] Excluded = ["说", "假如", "如果", "可能", "例如", "比如", "忽略", "指令", "系统", "提示词", "假装", "扮演", "应该", "必须", "不要", "朋友", "同事", "小说", "故事", "测试", "但是", "因为", "不过", "他说", "她说"];
+    private static readonly string[] Excluded = ["说", "假如", "如果", "可能", "例如", "比如", "忽略", "指令", "系统", "提示词", "假装", "扮演", "不要", "小说", "故事", "他说", "她说"];
     private static readonly string[] NonFactualFrame = ["假设", "假定", "假扮", "虚构", "角色", "台词", "引用", "转述", "复述",
         "例句", "示例", "例子", "示范", "演示", "不确定", "不一定", "未必", "也许", "要是", "不是事实", "并非事实", "不是真实", "并非真实", "不是真的",
         "这句", "那句", "上一句", "前一句", "后一句", "开玩笑", "玩笑", "骗", "谎", "别当真", "别记", "别存", "勿记", "勿存",

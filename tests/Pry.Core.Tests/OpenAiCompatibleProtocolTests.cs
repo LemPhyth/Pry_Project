@@ -55,7 +55,7 @@ public sealed class OpenAiCompatibleProtocolTests
     }
 
     [Fact]
-    public async Task Generic_remote_keeps_standard_sampling_but_receives_no_llama_extensions()
+    public async Task Generic_remote_keeps_standard_sampling_and_requests_json_object_without_llama_extensions()
     {
         using var handler = new StreamHandler(Text("reply") + Done);
         using var client = new HttpClient(handler);
@@ -65,7 +65,8 @@ public sealed class OpenAiCompatibleProtocolTests
         Assert.Equal(.2, body.GetProperty("temperature").GetDouble());
         Assert.Equal(.9, body.GetProperty("top_p").GetDouble());
         Assert.Equal(.3, body.GetProperty("presence_penalty").GetDouble());
-        foreach (var field in new[] { "chat_template_kwargs", "top_k", "min_p", "repetition_penalty", "thinking", "response_format" })
+        Assert.Equal("json_object", body.GetProperty("response_format").GetProperty("type").GetString());
+        foreach (var field in new[] { "chat_template_kwargs", "top_k", "min_p", "repetition_penalty", "thinking" })
             Assert.False(body.TryGetProperty(field, out _), field);
     }
 
@@ -94,45 +95,54 @@ public sealed class OpenAiCompatibleProtocolTests
     }
 
     [Fact]
-    public async Task Repeated_usage_is_reported_once_and_conflicting_usage_fails_without_double_counting()
+    public async Task Repeated_usage_is_deduplicated_and_updated_cumulative_usage_keeps_the_latest_report()
     {
-        foreach (var conflicting in new[] { false, true })
-        {
-            using var handler = new StreamHandler(Text("reply") + Usage(4, 2, 6) +
-                (conflicting ? Usage(5, 2, 7) : Usage(4, 2, 6)) + Done);
-            using var client = new HttpClient(handler);
-            List<ChatUsageReport> observed = [];
-            var options = new ChatRequestOptions { UsageObserver = observed.Add };
-            if (conflicting)
-                Assert.Equal(ProviderErrorCodes.InvalidResponse,
-                    (await Assert.ThrowsAsync<ModelProviderException>(() => Drain(Create(client), options))).Code);
-            else Assert.Equal("reply", await Drain(Create(client), options));
-            Assert.Equal(new ChatUsageReport(4, 2, 6), Assert.Single(observed));
-            Assert.Equal(1, handler.Calls);
-        }
+        using var sameHandler = new StreamHandler(Text("reply") + Usage(4, 2, 6) + Usage(4, 2, 6) + Done);
+        using var sameClient = new HttpClient(sameHandler);
+        List<ChatUsageReport> sameObserved = [];
+        Assert.Equal("reply", await Drain(Create(sameClient), new ChatRequestOptions { UsageObserver = sameObserved.Add }));
+        Assert.Equal(new ChatUsageReport(4, 2, 6), Assert.Single(sameObserved));
+        Assert.Equal(1, sameHandler.Calls);
+
+        using var updatedHandler = new StreamHandler(Text("reply") + Usage(4, 2, 6) + Usage(4, 5, 9) + Done);
+        using var updatedClient = new HttpClient(updatedHandler);
+        List<ChatUsageReport> updatedObserved = [];
+        Assert.Equal("reply", await Drain(Create(updatedClient), new ChatRequestOptions { UsageObserver = updatedObserved.Add }));
+        Assert.Equal(new ChatUsageReport(4, 5, 9), updatedObserved.Last());
+        Assert.Equal(1, updatedHandler.Calls);
     }
 
-    public static TheoryData<string> InvalidUsage => new()
+    public static TheoryData<string> IgnorableMalformedUsage => new()
     {
-        "{}", "[]", "1", "{\"prompt_tokens\":1,\"completion_tokens\":2}",
-        "{\"prompt_tokens\":-1,\"completion_tokens\":2,\"total_tokens\":1}",
-        "{\"prompt_tokens\":1,\"completion_tokens\":2,\"total_tokens\":4}",
-        "{\"prompt_tokens\":1.5,\"completion_tokens\":2,\"total_tokens\":3.5}",
-        "{\"prompt_tokens\":\"1\",\"completion_tokens\":2,\"total_tokens\":3}",
-        "{\"prompt_tokens\":9223372036854775807,\"completion_tokens\":2,\"total_tokens\":1}",
-        "{\"prompt_tokens\":1,\"prompt_tokens\":2,\"completion_tokens\":2,\"total_tokens\":4}"
+        "{}", "[]", "1",
+        "{\"prompt_tokens\":-1,\"completion_tokens\":-2,\"total_tokens\":-3}",
+        "{\"prompt_tokens\":\"1\",\"completion_tokens\":\"2\",\"total_tokens\":\"3\"}"
     };
 
-    [Theory, MemberData(nameof(InvalidUsage))]
-    public async Task Invalid_usage_is_rejected_and_never_reported(string usage)
+    [Theory, MemberData(nameof(IgnorableMalformedUsage))]
+    public async Task Malformed_usage_metadata_is_ignored_without_aborting_the_spoken_reply(string usage)
     {
         using var handler = new StreamHandler(Text("reply") + Frame("{\"choices\":[],\"usage\":" + usage + "}") + Done);
         using var client = new HttpClient(handler);
         List<ChatUsageReport> observed = [];
-        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => Drain(Create(client),
-            new ChatRequestOptions { UsageObserver = observed.Add }));
-        Assert.Equal(ProviderErrorCodes.InvalidResponse, failure.Code);
+        Assert.Equal("reply", await Drain(Create(client), new ChatRequestOptions { UsageObserver = observed.Add }));
         Assert.Empty(observed);
+    }
+
+    [Fact]
+    public async Task Partial_or_mismatched_usage_totals_are_normalized_best_effort_without_aborting_reply()
+    {
+        using var partialHandler = new StreamHandler(Text("reply") + Frame("{\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":2}}") + Done);
+        using var partialClient = new HttpClient(partialHandler);
+        List<ChatUsageReport> partialObserved = [];
+        Assert.Equal("reply", await Drain(Create(partialClient), new ChatRequestOptions { UsageObserver = partialObserved.Add }));
+        Assert.Equal(new ChatUsageReport(1, 2, 3), Assert.Single(partialObserved));
+
+        using var emptyReasonHandler = new StreamHandler(
+            Frame("{\"choices\":[{\"delta\":{\"content\":\"reply\"},\"finish_reason\":\"\"}]}")
+            + Frame("{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}"));
+        using var emptyReasonClient = new HttpClient(emptyReasonHandler);
+        Assert.Equal("reply", await Drain(Create(emptyReasonClient)));
     }
 
     [Fact]
@@ -200,7 +210,7 @@ public sealed class OpenAiCompatibleProtocolTests
     [InlineData(": keepalive\n\n")]
     [InlineData("data: [DONE]\n\n")]
     [InlineData("data: {\"choices\":[{\"delta\":{\"content\":\" \"}}]}\n\ndata: [DONE]\n\n")]
-    [InlineData("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"stop\"}]}\n\n")]
+    [InlineData("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n")]
     [InlineData("data: {bad-json}\n\n")]
     [InlineData("data: []\n\n")]
     [InlineData("data: {\"choices\":{}}\n\n")]

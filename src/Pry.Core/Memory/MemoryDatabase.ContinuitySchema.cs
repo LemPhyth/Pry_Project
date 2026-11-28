@@ -154,11 +154,17 @@ public sealed partial class MemoryDatabase
           SELECT commit_id,'feedback_changed',strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM narrative_dependencies
             WHERE source_kind='feedback' AND source_id=CAST(OLD.message_id AS TEXT) AND source_revision<>NEW.revision;
         END;
-        CREATE TRIGGER IF NOT EXISTS narrative_memory_deleted BEFORE DELETE ON memories BEGIN
+        DROP TRIGGER IF EXISTS narrative_memory_deleted;
+        CREATE TRIGGER narrative_memory_deleted BEFORE DELETE ON memories BEGIN
           INSERT OR IGNORE INTO narrative_invalidations
           SELECT commit_id,'memory_forgotten',strftime('%Y-%m-%dT%H:%M:%fZ','now') FROM narrative_dependencies
-            WHERE (source_kind='memory' AND source_id=CAST(OLD.id AS TEXT)) OR (source_kind='message'
-              AND source_id IN(SELECT CAST(message_id AS TEXT) FROM memory_evidence WHERE memory_id=OLD.id));
+            WHERE (source_kind='memory' AND source_id=CAST(OLD.id AS TEXT))
+              OR (source_kind='message' AND (source_id IN(SELECT CAST(message_id AS TEXT) FROM memory_evidence WHERE memory_id=OLD.id)
+                OR (OLD.source_message_id IS NOT NULL AND source_id=CAST(OLD.source_message_id AS TEXT))));
+          INSERT OR IGNORE INTO narrative_invalid_message_sources(message_id,commit_id,reason)
+            SELECT message_id,'memory:'||CAST(OLD.id AS TEXT),'memory_forgotten' FROM memory_evidence WHERE memory_id=OLD.id;
+          INSERT OR IGNORE INTO narrative_invalid_message_sources(message_id,commit_id,reason)
+            SELECT OLD.source_message_id,'memory:'||CAST(OLD.id AS TEXT),'memory_forgotten' WHERE OLD.source_message_id IS NOT NULL;
         END;
         DROP TRIGGER IF EXISTS narrative_forget_boundary;
         CREATE TRIGGER narrative_forget_boundary AFTER UPDATE OF privacy_forget_before ON memory_scopes

@@ -73,14 +73,16 @@ public sealed class NarrativeContinuitySurfaceTests
     }
 
     [Fact]
-    public async Task Unknown_life_receipt_locks_mutation_until_explicit_metadata_reload()
+    public async Task Transient_life_save_failure_keeps_save_usable_and_reuses_idempotency_key()
     {
         using var handler = new Handler { LoseLifeReceipt = true }; var panel = Create("NarrativeLifeSettingsPanel", Client(handler), "role");
         await Invoke(panel, "LoadAsync"); Field<CheckBox>(panel, "_enabled").IsChecked = true;
-        await Invoke(panel, "SaveAsync"); await Invoke(panel, "SaveAsync");
-        Assert.Single(handler.LifeSaves); Assert.False(Field<Button>(panel, "_save").IsEnabled);
-        Assert.Contains("未确认", Field<TextBlock>(panel, "_status").Text);
-        await Invoke(panel, "LoadAsync"); Assert.True(Field<Button>(panel, "_save").IsEnabled);
+        await Invoke(panel, "SaveAsync");
+        Assert.True(Field<Button>(panel, "_save").IsEnabled);
+        Assert.Contains("保存失败", Field<TextBlock>(panel, "_status").Text);
+        await Invoke(panel, "SaveAsync");
+        Assert.Equal(2, handler.LifeSaves.Count);
+        Assert.Equal(handler.LifeSaves[0].IdempotencyKey, handler.LifeSaves[1].IdempotencyKey);
     }
 
     [Fact]

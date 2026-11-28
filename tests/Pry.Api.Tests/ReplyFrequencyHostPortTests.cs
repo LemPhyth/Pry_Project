@@ -127,6 +127,7 @@ public sealed class ReplyFrequencyHostPortTests
                 builder.Configuration["Pry:DataDirectory"] = directory;
                 builder.Configuration["Pry:ModelsDirectory"] = Path.Combine(directory, "models");
                 builder.Configuration["Pry:Url"] = "http://127.0.0.1:0";
+                builder.Configuration["Pry:ReplyEngine"] = "legacy";
             }, token: ct);
             await app.StartAsync(ct);
             return new Backend(app, app.CreateBackendHttpClient(),

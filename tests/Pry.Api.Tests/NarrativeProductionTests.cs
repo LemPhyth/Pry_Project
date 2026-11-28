@@ -66,6 +66,7 @@ public sealed class NarrativeProductionTests
                 host.Configuration["Pry:Url"] = "http://127.0.0.1:0";
                 host.Configuration["Pry:ReplyEngine"] = "narrator";
                 host.Configuration["Pry:ExperimentalNarrator"] = "true";
+                host.Configuration["Pry:NarrativeProposalVersion"] = "1";
                 host.Logging.ClearProviders();
             }, token: token);
             await app.StartAsync(token);

@@ -61,7 +61,8 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
         var session = await GetAsync(conversationId, token);
         await session.Runtime.CancelActiveTurnAsync("client_cancelled");
         await session.Runtime.ClearPendingOutputsAsync("client_cancelled");
-        await session.Runtime.DrainAsync(TimeSpan.FromSeconds(5), token);
+        // Keep HTTP 202 responsive; cancellation & epoch fencing are already committed synchronously above.
+        await session.Runtime.DrainAsync(TimeSpan.FromMilliseconds(250), token);
         session.Events.Publish("turn.cancelled", new { });
     }
 
@@ -488,7 +489,7 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
         var persisted = await database.LoadRuntimeStateAsync(conversationId, token);
         var baseShape = new ConversationRuntimeStateResponse
         {
-            ReplyEngine = replyEngine?.Mode ?? "legacy",
+            ReplyEngine = replyEngine?.Mode ?? "narrator",
             ConversationId = conversationId,
             CharacterId = room.CharacterId,
             Started = false,

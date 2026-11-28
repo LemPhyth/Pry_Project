@@ -226,9 +226,8 @@ public sealed class MessengerSubmissionTests
         var window = File.ReadAllText(Path.Combine(root, "src/Pry.App/PryMessengerWindow.axaml.cs"));
         var companion = File.ReadAllText(Path.Combine(root, "src/Pry.App/PryMessengerWindow.Companion.cs"));
         Assert.Contains("await _composer.SubmitAsync(room,", window);
-        Assert.Contains("() => ReportActivityAsync(waitForPrevious: true)", window);
-        Assert.Contains("revision == _roomRevision && _composer.IsCurrentDraft(draftRevision)", window);
-        Assert.Contains("savedDraft.Revision == draftRevision", window);
+        Assert.Contains("() => ReportActivityAsync(waitForPrevious: false)", window);
+        Assert.Contains("_composer.IsCurrentDraft(clearedRevision)", window);
         Assert.Contains("await _composer.StopAsync(room, () => _api.CancelTurnAsync(room))", window);
         Assert.Contains("await SendAsync(immediate: immediate)", window);
         Assert.Contains("new SubmitTurnRequest(text, stickerId, immediate,", window);

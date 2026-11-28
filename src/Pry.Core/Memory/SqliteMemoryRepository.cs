@@ -135,8 +135,7 @@ public sealed partial class SqliteMemoryRepository(string databasePath, bool poo
             CREATE TRIGGER memory_deletion_fence BEFORE DELETE ON memories BEGIN
               INSERT OR IGNORE INTO memory_tombstones VALUES(old.id,old.scope_key,old.fingerprint);
               UPDATE memory_scopes SET epoch=epoch+1,
-                forget_before=MAX(forget_before,COALESCE((SELECT MAX(id) FROM messages),0)),
-                privacy_forget_before=MAX(privacy_forget_before,COALESCE((SELECT MAX(id) FROM messages),0)) WHERE scope_key=old.scope_key;
+                forget_before=MAX(forget_before,COALESCE((SELECT MAX(id) FROM messages),0)) WHERE scope_key=old.scope_key;
               UPDATE memory_candidates SET state='abandoned',payload='',reason='memory_deleted'
                 WHERE scope_key=old.scope_key AND state IN ('pending','claimed');
             END;

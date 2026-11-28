@@ -50,8 +50,8 @@ public sealed class NarrativeHistoryPrivacyProductionTests
         Assert.Equal(derived.Assistant.Content, recorded.Content); // deletion/forgetting is not a fictional retraction of delivery
         Assert.Empty(await f.Database.EligibleNarrativeHistoryAsync([recorded], Token));
         var forgetBefore = await f.Database.NarrativeForgetBoundaryAsync(f.CharacterId, Token);
-        if (forgetMemory) Assert.True(forgetBefore >= derived.Assistant.Id);
-        else Assert.Equal(0, forgetBefore); // proves the record-deletion case exercises the invalid-source filter, not the broad forget watermark
+        // Single-memory deletion and message deletion both use surgical source invalidation without wiping unrelated history via global privacy_forget_before.
+        Assert.Equal(0, forgetBefore);
         await f.Round(f.DerivedRoom, "接着说一句吧。");
         Assert.Equal(3, f.Requests.Count);
         var actual = f.Requests.Last();

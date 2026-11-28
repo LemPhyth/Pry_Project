@@ -168,29 +168,31 @@ public sealed class NarrativeContinuityCommitTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Explicit_forget_invalidates_earlier_story_sources_even_without_a_matching_extracted_memory_dependency()
+    public async Task Single_memory_delete_invalidates_only_its_dependent_sources_without_wiping_unrelated_history()
     {
         await _db.EnsureConversationAsync("room", "role", Token);
-        var oldInput = await _db.AddMessageAsync("room", ChatRole.User, "我喜欢红茶。你在做什么？", null, Token);
-        await Commit(await Proposal("before-extraction", deps: [new("message", oldInput.ToString(), 1)]));
-        // The later duplicate fact has no evidence link to that earlier mixed-message story.
-        var memoryId = await _db.AddMemoryAsync("role", "preference", "用户喜欢红茶", "", .7, null, Token);
-        Assert.NotEmpty((await _db.ListNarrativeCognitionsAsync(_instance.Value, ct: Token)).Items);
+        var unrelatedInput = await _db.AddMessageAsync("room", ChatRole.User, "今天天气不错。", null, Token);
+        await Commit(await Proposal("unrelated-story", deps: [new("message", unrelatedInput.ToString(), 1)]));
+        var factInput = await _db.AddMessageAsync("room", ChatRole.User, "我喜欢红茶。", null, Token);
+        var memoryId = await _db.AddMemoryAsync("role", "preference", "用户喜欢红茶", "", .7, factInput, Token);
+        await Commit(await Proposal("fact-dependent", deps: [new("memory", memoryId.ToString(), 1)]));
         await _db.DeleteMemoryAsync(memoryId, "role", Token);
-        Assert.Empty((await _db.ListNarrativeCognitionsAsync(_instance.Value, ct: Token)).Items);
-        Assert.Equal("[来源已失效]", await Scalar("SELECT narrative_prose FROM narrative_entries WHERE commit_id='commit-before-extraction'"));
-        Assert.True(await _db.NarrativeForgetBoundaryAsync("role", Token) >= oldInput);
+        Assert.Equal("[来源已失效]", await Scalar("SELECT narrative_prose FROM narrative_entries WHERE commit_id='commit-fact-dependent'"));
+        Assert.Contains("整理画具", (string)(await Scalar("SELECT narrative_prose FROM narrative_entries WHERE commit_id='commit-unrelated-story'"))!);
+        Assert.Equal(0L, await _db.NarrativeForgetBoundaryAsync("role", Token));
+        Assert.Empty(await _db.EligibleNarrativeHistoryAsync([new ChatMessage(factInput, "room", ChatRole.User, "我喜欢红茶。", Now)], Token));
+        Assert.Single(await _db.EligibleNarrativeHistoryAsync([new ChatMessage(unrelatedInput, "room", ChatRole.User, "今天天气不错。", Now)], Token));
     }
 
     [Fact]
-    public async Task A_new_commit_after_explicit_forget_cannot_reregister_an_old_message_below_the_privacy_boundary()
+    public async Task Clear_all_memories_advances_privacy_boundary_and_blocks_reregistering_old_messages()
     {
         await _db.EnsureConversationAsync("room", "role", Token);
-        var oldInput = await _db.AddMessageAsync("room", ChatRole.User, "这条合成事实之后会被显式遗忘。", null, Token);
-        var memoryId = await _db.AddMemoryAsync("role", "preference", "合成待遗忘事实", "", .7, null, Token);
-        await _db.DeleteMemoryAsync(memoryId, "role", Token);
+        var oldInput = await _db.AddMessageAsync("room", ChatRole.User, "这条合成事实之后会被清空遗忘。", null, Token);
+        await _db.AddMemoryAsync("role", "preference", "合成待遗忘事实", "", .7, null, Token);
+        await _db.LongTerm.ClearAsync(MemoryScope.ForCharacter("role"), Token);
         Assert.True(Convert.ToInt64(await Scalar("SELECT privacy_forget_before FROM memory_scopes WHERE scope_key='character:role'")) >= oldInput);
-        // This proposal is issued after the forget, so ordinary state/epoch freshness alone cannot reject it.
+        // This proposal is issued after clear-all forget, so ordinary state/epoch freshness alone cannot reject it.
         var late = await Proposal("old-source-after-forget", deps: [new("message", oldInput.ToString(), 1)]);
         var before = await _store.StateOfAsync(_instance, Token);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Commit(late));

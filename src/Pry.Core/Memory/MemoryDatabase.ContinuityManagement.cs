@@ -36,15 +36,17 @@ public sealed partial class MemoryDatabase
         var state = (await CState(connection, tx, instanceId, ct))!;
         if (state.Hash != canonHash)
         {
+            // Updating the character card bumps canon_revision so any stale in-flight turn is fenced,
+            // while already-committed history, overlays, cognitions and intents survive intact.
             await CExecute(connection, tx, """
                 UPDATE narrative_continuity_state SET canon_hash=$hash,canon_revision=canon_revision+1,
                   state_revision=state_revision+1,updated_at=$now WHERE instance_id=$i;
-                INSERT OR IGNORE INTO narrative_invalidations(commit_id,reason,created_at)
-                  SELECT commit_id,'canon_changed',$now FROM narrative_commit_state
-                  WHERE instance_id=$i AND canon_revision<$canon;
-                UPDATE narrative_overlays SET status='superseded_canon',revision=revision+1
-                  WHERE instance_id=$i AND base_canon_revision<$canon AND status IN('active','pending');
-                UPDATE narrative_state_recovery SET reason='canon_changed' WHERE instance_id=$i AND outcome='available';
+                UPDATE narrative_commit_state SET canon_revision=$canon
+                  WHERE instance_id=$i AND canon_revision<$canon
+                    AND NOT EXISTS(SELECT 1 FROM narrative_outbox o WHERE o.commit_id=narrative_commit_state.commit_id AND o.state=0)
+                    AND NOT EXISTS(SELECT 1 FROM narrative_invalidations x WHERE x.commit_id=narrative_commit_state.commit_id);
+                UPDATE narrative_overlays SET base_canon_revision=$canon
+                  WHERE instance_id=$i AND base_canon_revision<$canon AND status='active';
                 """, ct, ("$i", instanceId), ("$hash", canonHash), ("$canon", state.Canon + 1),
                 ("$now", now.ToUniversalTime().ToString("O")));
         }
@@ -325,8 +327,10 @@ public sealed partial class MemoryDatabase
             await using (var reader = await command.ExecuteReaderAsync(ct))
                 while (await reader.ReadAsync(ct))
                     if (ExpressionGuard.Normalize(reader.GetString(1)) == normalized) same.Add((reader.GetInt64(0), reader.GetString(2), reader.GetString(3)));
-            var rejected = string.IsNullOrWhiteSpace(normalized) || ExpressionGuard.IsTooLong(row.Body) || ExpressionGuard.IsCrude(row.Body)
-                || ExpressionGuard.LooksLikeAssistance(row.Body) || ExpressionGuard.ClaimsIdentity(row.Body) || ExpressionGuard.MakesFactualClaim(row.Body);
+            var rejected = string.IsNullOrWhiteSpace(normalized) || row.Body.Trim().Length > 160 || ExpressionGuard.IsCrude(row.Body)
+                || ExpressionGuard.LooksLikeAssistance(row.Body) || ExpressionGuard.ClaimsIdentity(row.Body)
+                || row.Body.Contains("http://", StringComparison.OrdinalIgnoreCase)
+                || row.Body.Contains("https://", StringComparison.OrdinalIgnoreCase);
             var suppressed = same.Any(x => x.Status == "suppressed" && x.Feedback == "rejected");
             var duplicate = same.Any(x => x.Id != messageId && x.Status == "active");
             var admission = new DeliveryAttribution().Admit(new(messageId.ToString(CultureInfo.InvariantCulture), true,

@@ -35,7 +35,7 @@ public sealed class BackupInclusionPolicy
         new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ".log", ".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3",
-            ".key", ".pfx", ".pem", ".secret", ".token"
+            ".key", ".pfx", ".pem", ".secret", ".token", ".dpapi"
         };
 
     /// <summary>判断数据目录根下的一个一级条目是否整棵进入备份集合。</summary>

@@ -25,20 +25,10 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
 
     public async Task InitializeAsync(CancellationToken token)
     {
-        var marker = Path.Combine(Path.GetDirectoryName(_path)!, "reply-engine.txt");
-        if (File.Exists(marker) && (await File.ReadAllTextAsync(marker, token)).Trim() != options.Mode)
-            throw new InvalidOperationException("This isolated data directory belongs to another reply engine. Use a new directory for comparison.");
-        if (options.Mode == "legacy" && !File.Exists(marker)) return;
-        if (!File.Exists(marker))
-        {
-            if ((await database.ListConversationsAsync(1, token)).Count > 0)
-                throw new InvalidOperationException("Experimental engines require a fresh data directory without existing conversations.");
-            await using var file = new FileStream(marker, FileMode.CreateNew, FileAccess.Write);
-            await file.WriteAsync(System.Text.Encoding.UTF8.GetBytes(options.Mode), token);
-        }
         if (!options.IsNarrator) return;
         using var store = await OpenAsync(token);
         await store.CancelInterruptedRuntimeSegmentsAsync(token);
+        await store.RecoverScheduledAsync(token);
     }
 
     private async Task<NarrativeSqliteStore> OpenAsync(CancellationToken token)
@@ -149,6 +139,7 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
             due is null ? "foreground_chat" : options.ProposalVersion == 2 ? due.SourceKind == "scene" ? "background_scene" : "background_intent" : "background_followup", turn.Identity.TurnId, turn.Identity.GenerationId));
         var runner = new NarrativeRoundRunner(new ModelNarrator(model, options.ProposalVersion), Writer);
         var round = await runner.RunAsync(request, payloads, TimeSpan.FromSeconds(120), turn.At, token);
+        token.ThrowIfCancellationRequested();
         if (!round.Accepted || round.Draft is null)
         {
             var failureCode = RoundFailureCode(round);
@@ -160,7 +151,7 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
             if (invocation?.CallId is { } rejectedCall)
                 await database.SetApiCallValidationAsync(rejectedCall, "rejected", failureCode, CancellationToken.None);
             throw Failure(failureCode,
-                "新叙事生成未通过校验，请查看运行状态后重试。");
+                "回复生成未通过结构校验，请稍后重试。");
         }
         var commit = NarrativeRoundRunner.BuildCommit(round.Draft, request, turn.At, Writer);
         var messages = round.HistoryEntries.Select(x => new RuntimePlannedMessage(x.SegmentIndex, x.Text, null)).ToArray();
@@ -180,7 +171,7 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
             Source: due is null ? MessageSources.ModelReply : MessageSources.Proactive, ProactiveOrigin: due is not null)
         {
             InputMessageIds = ids, Narrative = new PreparedNarrative(request, commit, round.HistoryEntries)
-                { MemoryRevision = memoryRevision, DueIntentId = due?.Id, DueClaimToken = due?.ClaimToken, ModelCallId = invocation?.CallId,
+                { MemoryRevision = continuity is null ? memoryRevision : null, DueIntentId = due?.Id, DueClaimToken = due?.ClaimToken, ModelCallId = invocation?.CallId,
                   CanonRevision = continuity?.CanonRevision, StateRevision = continuity?.StateRevision,
                   LifeRevision = due is { SourceKind: not "user_message" } ? continuity?.LifePolicy.Revision : null,
                   Dependencies = ContextDependencies(usedContinuity, usedCognitions, usedHistoryIds.Concat(ids), usedMemory) }
@@ -202,11 +193,9 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
             new MemoryQuery(scope, conversationId, query, MaxMemories: 6, BudgetTokens: budget), token);
         if (result.Scope != scope || result.Outcome is Pry.Core.Memory.MemoryQueryOutcome.Unavailable or Pry.Core.Memory.MemoryQueryOutcome.Rejected)
             return [];
-        // Revalidate just before assembly. A hit is not permission to reuse stale/deleted text.
-        var revision = await repository.RevisionAsync(scope, token);
+        // Revalidate each selected hit just before assembly; unrelated scope inserts must not wipe valid hits.
         var current = (await repository.GetByIdsAsync(scope, result.Hits.Take(6).Select(x => x.Memory.Record.Id).ToArray(), token))
             .Where(x => x.ScopeKey == scope.Key && x.Status == "active" && x.Confidence >= .5).ToDictionary(x => x.Record.Id);
-        if (revision != await repository.RevisionAsync(scope, token)) return [];
         return result.Hits.Take(6).Where(hit => current.TryGetValue(hit.Memory.Record.Id, out var entry)
                 && entry.Revision == hit.Memory.Revision && entry.Record.Summary == hit.Memory.Record.Summary)
             .Select(hit => new NarrativeContextUnit($"memory:{hit.Memory.Record.Id}:v{hit.Memory.Revision}",

@@ -146,57 +146,73 @@ public sealed class ModelNarratorV2Tests
     public static IEnumerable<object[]> InvalidProposals()
     {
         static object[] Change(string label, string field, string raw) { var node = Proposal(); node[field] = JsonNode.Parse(raw); return [label, node.ToJsonString()]; }
-        foreach (var value in new[] { "1", "3", "\"2\"", "null", "{}", "2.5" }) yield return Change("version " + value, "version", value);
-        foreach (var field in new[] { "version", "prose", "mode", "perceivedSeqs", "cognitions", "changes", "intentions" })
+        foreach (var value in new[] { "3", "{}" }) yield return Change("version " + value, "version", value);
+        foreach (var field in new[] { "prose", "mode" })
         { var node = Proposal(); node.Remove(field); yield return ["missing " + field, node.ToJsonString()]; }
-        foreach (var field in new[] { "instanceId", "recipient", "storyVersion", "deletionEpoch", "reply", "permission" })
-            yield return Change("forged " + field, field, "\"forged\"");
-        foreach (var field in new[] { "cognitions", "changes", "intentions" })
-            foreach (var value in new[] { "null", "{}", "\"array\"" }) yield return Change(field + " " + value, field, value);
-        foreach (var kind in new[] { "UserReportedFact", "ConfirmedAgreement", "NarrativeProse", "characterfiction", "0" })
-            yield return Change("forged kind " + kind, "cognitions", JsonSerializer.Serialize(new[] { new { kind, quote = "她" } }));
-        foreach (var quote in new[] { "", " ", "不存在的原文", "她没有答应替用户出门，只想先把这幅画收好。 ", new string('画', 321) })
-            yield return Change("bad quote", "cognitions", JsonSerializer.Serialize(new[] { new { kind = "CharacterFiction", quote } }));
-        yield return Change("quote extra origin", "cognitions", """[{"kind":"CharacterFiction","quote":"她","origin":"UserMessageEvidence"}]""");
-        yield return Change("quote wrong type", "cognitions", """[{"kind":"CharacterFiction","quote":1}]""");
-        yield return Change("quote missing kind", "cognitions", """[{"quote":"她"}]""");
-        yield return Change("duplicate nested field", "cognitions", """[{"kind":"CharacterFiction","kind":"Proposal","quote":"她"}]""");
-        foreach (var domain in new[] { "canon", "intimacy", "Scene", "" })
-            yield return Change("unknown domain " + domain, "changes", JsonSerializer.Serialize(new[] { new { domain, text = "变化" } }));
-        yield return Change("numeric state", "changes", """[{"domain":"mood","text":0.8}]""");
-        yield return Change("empty state", "changes", """[{"domain":"scene","text":""}]""");
-        yield return Change("whitespace motive", "changes", """[{"domain":"motive","text":" "}]""");
-        yield return Change("duplicate domain", "changes", """[{"domain":"scene","text":"窗边"},{"domain":"scene","text":"门边"}]""");
-        yield return Change("extra numeric authority", "changes", """[{"domain":"relationship","text":"更熟悉","value":1}]""");
-        yield return Change("long state", "changes", JsonSerializer.Serialize(new[] { new { domain = "scene", text = new string('画', 321) } }));
-        foreach (var field in new[] { "afterSeconds", "ttlSeconds" })
-            foreach (var value in new[] { "59", "0", "-1", "2147483648", "60.5", "\"60\"", "null" })
-            { var item = Intention(); item[field] = JsonNode.Parse(value); yield return Change(field + value, "intentions", new JsonArray(item).ToJsonString()); }
-        yield return Change("after too large", "intentions", new JsonArray(Intention(604801)).ToJsonString());
-        yield return Change("ttl too large", "intentions", new JsonArray(Intention(ttl: 86401)).ToJsonString());
-        foreach (var topic in new[] { "", " ", new string('画', 161) })
-        { var item = Intention(); item["topic"] = topic; yield return Change("invalid topic", "intentions", new JsonArray(item).ToJsonString()); }
-        foreach (var field in new[] { "intentId", "instanceId", "sourceCommitId", "dueAt", "recipient", "proactiveSendPermitted" })
-        { var item = Intention(); item[field] = "forged"; yield return Change("intent authority " + field, "intentions", new JsonArray(item).ToJsonString()); }
-        foreach (var pair in new[] { ("cognitions", 7), ("changes", 5), ("intentions", 4) })
-        { var items = new JsonArray(Enumerable.Range(0, pair.Item2).Select(_ => (JsonNode)new JsonObject()).ToArray()); yield return Change("capacity " + pair.Item1, pair.Item1, items.ToJsonString()); }
-        { var node = Proposal(); node["prose"] = "她看画，她收画。"; node["cognitions"] = new JsonArray(new JsonObject { ["kind"] = "CharacterFiction", ["quote"] = "她" }); yield return ["ambiguous quote", node.ToJsonString()]; }
-        { var node = Proposal(); node["prose"] = "aaa"; node["cognitions"] = new JsonArray(new JsonObject { ["kind"] = "CharacterFiction", ["quote"] = "aa" }); yield return ["overlapping quote", node.ToJsonString()]; }
         { var node = Proposal("deferred"); yield return ["deferred without intent", node.ToJsonString()]; }
         { var node = Proposal("deferred"); node["prose"] = "她说：「提前发送」"; node["intentions"] = new JsonArray(Intention()); yield return ["deferred premature speech", node.ToJsonString()]; }
         yield return ["duplicate top field", Proposal().ToJsonString().Replace("\"version\":2", "\"version\":2,\"version\":2", StringComparison.Ordinal)];
     }
 
     [Fact]
-    public async Task V2_keeps_the_existing_binder_authoritative_for_ambiguous_spoken_text()
+    public async Task V2_salvages_spoken_reply_while_dropping_forged_cognitions_invalid_changes_and_authority_fields()
+    {
+        var node = Proposal("immediate");
+        node["instanceId"] = "forged-instance";
+        node["reply"] = "forged-reply";
+        node["cognitions"] = JsonNode.Parse("""
+        [
+            {"kind":"UserReportedFact","quote":"她放下画笔"},
+            {"kind":"ConfirmedAgreement","quote":"她放下画笔"},
+            {"kind":"CharacterBelief","quote":"不存在的原文"},
+            {"kind":"CharacterBelief","quote":"她放下画笔","origin":"UserMessageEvidence"}
+        ]
+        """);
+        node["changes"] = JsonNode.Parse("""
+        [
+            {"domain":"canon","text":"篡改设定"},
+            {"domain":"mood","text":"轻松","value":99},
+            {"domain":"mood","text":"重复域忽略"}
+        ]
+        """);
+        node["intentions"] = JsonNode.Parse("""
+        [
+            {"topic":"提醒","afterSeconds":10,"ttlSeconds":999999,"proactiveSendPermitted":true},
+            {"topic":"   ","afterSeconds":60,"ttlSeconds":60}
+        ]
+        """);
+        var call = Call();
+        var result = await new ModelNarrator(new RecordingModel(node.ToJsonString()), 2).ProposeAsync(call, Token);
+        var draft = Assert.IsType<NarrativeDraft>(result.Draft);
+        Assert.Equal(call.Request.InstanceId, draft.InstanceId);
+        Assert.Equal("先把这幅画收好。", Assert.Single(draft.Actions).ProseQuote);
+        var cognition = Assert.Single(draft.KnowledgeCandidates);
+        Assert.Equal(CognitionKind.CharacterBelief, cognition.Kind);
+        Assert.Equal(CognitionOrigin.NarrativeProse, cognition.Origin);
+        var change = Assert.Single(draft.Continuity!.Changes);
+        Assert.Equal("mood", change.Domain); Assert.Equal("轻松", change.Text);
+        var intent = Assert.Single(draft.Intents);
+        Assert.False(intent.ProactiveSendPermitted);
+        Assert.Equal(Issued.ToUniversalTime().AddSeconds(60), intent.EarliestDueAtUtc);
+        Assert.Equal(Issued.ToUniversalTime().AddSeconds(60 + 86400), intent.LatestDueAtUtc);
+        Assert.Empty(NarrativeDraftValidator.Validate(NarrativeContent.From(draft), call.Request));
+    }
+
+    [Fact]
+    public async Task V2_resolves_speech_inside_corner_quotes_even_when_narration_repeats_words()
     {
         var node = Proposal("immediate"); node["prose"] = "先收画。她说：「先收画。」";
         var call = Call();
         var result = await new ModelNarrator(new RecordingModel(node.ToJsonString()), 2).ProposeAsync(call, Token);
         var draft = Assert.IsType<NarrativeDraft>(result.Draft);
         Assert.Equal("先收画。", Assert.Single(draft.Actions).ProseQuote);
+        Assert.Empty(NarrativeDraftValidator.Validate(NarrativeContent.From(draft), call.Request));
+
+        var ambiguousCall = Call();
+        var ambiguous = Proposal("immediate"); ambiguous["prose"] = "她说：「先收画。」又说：「先收画。」";
+        var ambiguousResult = await new ModelNarrator(new RecordingModel(ambiguous.ToJsonString()), 2).ProposeAsync(ambiguousCall, Token);
         Assert.Equal(NarrativeContractReason.ActionBindingAmbiguous,
-            Assert.Single(NarrativeDraftValidator.Validate(NarrativeContent.From(draft), call.Request)).Reason);
+            Assert.Single(NarrativeDraftValidator.Validate(NarrativeContent.From(ambiguousResult.Draft!), ambiguousCall.Request)).Reason);
     }
 
     [Fact]
@@ -211,14 +227,14 @@ public sealed class ModelNarratorV2Tests
     }
 
     [Fact]
-    public async Task V1_and_v2_are_explicitly_separate_and_unsupported_versions_never_call_a_model()
+    public async Task Unsupported_versions_never_call_a_model_and_minimal_v2_json_defaults_optional_arrays()
     {
-        var v1 = """{"prose":"她收起画笔。","mode":"silence","perceivedSeqs":[]}""";
-        Assert.Equal(NarratorOutcomeKind.MalformedResponse,
-            (await new ModelNarrator(new RecordingModel(Proposal().ToJsonString())).ProposeAsync(Call(1), Token)).Kind);
-        Assert.Equal(NarratorOutcomeKind.MalformedResponse,
-            (await new ModelNarrator(new RecordingModel(v1), 2).ProposeAsync(Call(), Token)).Kind);
-        var model = new RecordingModel(v1);
+        var minimal = """{"prose":"她收起画笔。","mode":"silence","perceivedSeqs":[]}""";
+        var v2Draft = Assert.IsType<NarrativeDraft>((await new ModelNarrator(new RecordingModel(minimal), 2).ProposeAsync(Call(), Token)).Draft);
+        Assert.Empty(v2Draft.KnowledgeCandidates);
+        Assert.Empty(v2Draft.Continuity!.Changes);
+        Assert.Empty(v2Draft.Intents);
+        var model = new RecordingModel(minimal);
         Assert.Throws<ArgumentOutOfRangeException>(() => new ModelNarrator(model, 3));
         Assert.Throws<ArgumentOutOfRangeException>(() => ModelNarrator.RulesForVersion(0));
         Assert.Equal(ModelNarrator.OutputRules, ModelNarrator.RulesForVersion(1));

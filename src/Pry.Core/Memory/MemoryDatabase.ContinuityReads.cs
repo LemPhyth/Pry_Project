@@ -31,7 +31,7 @@ public sealed partial class MemoryDatabase
     {
         await using var connection = await OpenAsync(token);
         await using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT COALESCE((SELECT forget_before FROM memory_scopes WHERE scope_key=$scope),0)";
+        cmd.CommandText = "SELECT COALESCE((SELECT privacy_forget_before FROM memory_scopes WHERE scope_key=$scope),0)";
         cmd.Parameters.AddWithValue("$scope", MemoryScope.ForCharacter(characterId).Key);
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(token));
     }

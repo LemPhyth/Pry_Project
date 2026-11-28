@@ -31,16 +31,14 @@ public sealed class ApiCallSettingsPanelTests
     }
 
     [Fact]
-    public async Task An_unknown_save_receipt_is_not_retried_until_the_user_has_reloaded_actual_policy()
+    public async Task Transient_save_error_keeps_controls_editable_while_conflict_requires_reload()
     {
         using var handler = new Handler { LoseReceipt = true }; var panel = Create(handler);
         await Invoke(panel, "LoadAsync");
         Field<CheckBox>(panel, "_allow").IsChecked = true;
         await Invoke(panel, "SaveAsync");
-        Assert.Contains("未确认", Field<TextBlock>(panel, "_status").Text);
-        Assert.False(Field<Button>(panel, "_save").IsEnabled);
-        await Invoke(panel, "SaveAsync");
-        Assert.Single(handler.Saves);
+        Assert.Contains("保存失败", Field<TextBlock>(panel, "_status").Text);
+        Assert.True(Field<Button>(panel, "_save").IsEnabled);
         await Invoke(panel, "LoadAsync");
         Assert.True(Field<CheckBox>(panel, "_allow").IsChecked);
         Assert.True(Field<Button>(panel, "_save").IsEnabled);
@@ -56,7 +54,7 @@ public sealed class ApiCallSettingsPanelTests
         Assert.Contains("许可已保存", Field<TextBlock>(panel, "_status").Text);
         Assert.Contains("刷新失败", Field<TextBlock>(panel, "_status").Text);
         Assert.Contains("尚未确认", Field<TextBlock>(panel, "_summary").Text);
-        Assert.False(Field<Button>(panel, "_save").IsEnabled);
+        Assert.True(Field<Button>(panel, "_save").IsEnabled);
     }
 
     [Theory]

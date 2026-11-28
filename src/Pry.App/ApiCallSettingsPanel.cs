@@ -19,7 +19,7 @@ internal sealed class ApiCallSettingsPanel : UserControl
     private readonly TextBlock _model = Text("正在读取当前文字模型…"), _period = Text(""), _summary = Text(""), _status = Text("");
     private readonly ComboBox _models = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly CheckBox _allow = new() { Content = "允许此模型在后台调用 API（可能计费）", IsEnabled = false };
-    private readonly NumericUpDown _limit = new() { Minimum = 1, Maximum = 100, Increment = 1, FormatString = "0", IsEnabled = false };
+    private readonly NumericUpDown _limit = new() { Minimum = 1, Maximum = 1000, Increment = 1, FormatString = "0", IsEnabled = false };
     private readonly Button _reload = new() { Content = "重新读取许可与用量" }, _save = new() { Content = "仅保存后台 API 许可与上限", IsEnabled = false };
     private readonly StackPanel _recent = new() { Spacing = 12 };
     private readonly Border _error = new() { IsVisible = false };
@@ -35,8 +35,8 @@ internal sealed class ApiCallSettingsPanel : UserControl
         _save.Click += async (_, _) => await SaveAsync();
         Content = new StackPanel { Spacing = 16, Children = {
             PryUi.Heading("后台 API 许可与调用记录"), PryUi.Field("查看模型许可（不会切换运行模型）", _models), _model,
-            PryUi.Hint("此许可只允许后台模型评估，与向本房间主动发送消息的许可分别保存。登记续聊不会自动开启任何许可。后台续聊及远端记忆向量索引／查询共享本模型的后台次数。"),
-            _allow, PryUi.Field("每日后台 API 尝试上限（1–100）", _limit),
+            PryUi.Hint("此许可控制后台主动评估与独立生活调用，与向本房间主动发送消息的许可分别保存；已手动启用的记忆向量检索不受后台主动次数限制。"),
+            _allow, PryUi.Field("每日后台 API 尝试上限（1–1000）", _limit),
             _period, _summary,
             new Expander { Header = "近期调用（最多 20 项，可能跨日；不是本日全量）", Content = _recent },
             _status, _error, PryUi.Actions(_reload, _save)
@@ -51,7 +51,7 @@ internal sealed class ApiCallSettingsPanel : UserControl
         if (_busy) return;
         var revision = ++_loadRevision;
         _busy = true; _error.IsVisible = false; _policy = null; _modelId = null;
-        _allow.IsChecked = false; _limit.Value = 3;
+        _allow.IsChecked = false; _limit.Value = 50;
         _model.Text = "正在读取当前文字模型与许可…"; _status.Text = "";
         _period.Text = ""; _summary.Text = ""; _recent.Children.Clear(); Controls();
         try
@@ -96,7 +96,7 @@ internal sealed class ApiCallSettingsPanel : UserControl
         var usage = await _api.GetApiUsageAsync(modelId);
         if (revision != _loadRevision) return;
         if (usage.ModelId != modelId || usage.Policy is null || usage.Policy.ModelId != modelId || usage.RecentCalls is null ||
-            usage.ResetsAtUtc <= usage.PeriodStartUtc || usage.Policy.DailyBackgroundLimit is < 1 or > 100 ||
+            usage.ResetsAtUtc <= usage.PeriodStartUtc || usage.Policy.DailyBackgroundLimit is < 1 or > 1000 ||
             usage.BackgroundCalls < 0 || usage.BackgroundRemaining < 0 || usage.ForegroundCalls < 0 || usage.UnknownUsageCalls < 0)
             throw new InvalidDataException("API 用量回执不完整或属于其他模型，未确认当前许可和用量。");
         _policy = usage.Policy;
@@ -110,8 +110,8 @@ internal sealed class ApiCallSettingsPanel : UserControl
     private async Task SaveAsync()
     {
         if (_busy || _mustReload || _policy is null || _modelId is null) return;
-        if (_limit.Value is not { } limit || limit < 1 || limit > 100 || decimal.Truncate(limit) != limit)
-        { _status.Text = "后台 API 每日上限必须是 1–100 的整数。"; return; }
+        if (_limit.Value is not { } limit || limit < 1 || limit > 1000 || decimal.Truncate(limit) != limit)
+        { _status.Text = "后台 API 每日上限必须是 1–1000 的整数。"; return; }
         var modelId = _modelId; var revision = _loadRevision;
         var request = new SaveApiCallPolicyRequest(_policy.Revision, _allow.IsChecked == true, (int)limit);
         _busy = true; _error.IsVisible = false; Controls();
@@ -127,11 +127,12 @@ internal sealed class ApiCallSettingsPanel : UserControl
         }
         catch (Exception ex)
         {
-            _mustReload = true;
-            _status.Text = saved ? "后台 API 许可已保存，但用量刷新失败；请重新读取后核对。"
-                : ex is PryBackendException backend && (int)backend.StatusCode is >= 400 and < 500
-                    ? "后台 API 设置未保存，请先重新读取许可后再修改。"
-                    : "本次保存未确认，请先重新读取许可后核对，不会自动重试。";
+            var conflict = ex is PryBackendException { StatusCode: System.Net.HttpStatusCode.Conflict };
+            if (conflict) _mustReload = true;
+            _status.Text = saved ? "后台 API 许可已保存，但用量刷新失败；可稍后重新读取。"
+                : conflict
+                    ? "后台 API 设置已被其他窗口更新，请先重新读取许可后再修改。"
+                    : "本次保存失败，可调整后再次点击保存或重新读取核对。";
             if (saved) { _summary.Text = "当前用量尚未确认。"; _recent.Children.Clear(); }
             ShowError(ex);
         }

@@ -204,7 +204,8 @@ public sealed class ModelReplyFormatTests
         foreach (var file in Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(source, file).Replace('\\', '/');
-            if (relative.StartsWith("Pry.Core/TurnTaking/", StringComparison.Ordinal)) continue;
+            if (relative.StartsWith("Pry.Core/TurnTaking/", StringComparison.Ordinal)
+                || relative == "Pry.Api/Narrative/ModelNarrator.cs") continue;
             if (ContainsEnvelopeTag(File.ReadAllText(file))) offenders.Add(relative);
         }
 

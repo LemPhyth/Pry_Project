@@ -363,6 +363,7 @@ public sealed class NarrativeIntentProductionTests
                 host.Configuration["Pry:ModelsDirectory"] = Path.Combine(_directory, "models");
                 host.Configuration["Pry:Url"] = "http://127.0.0.1:0";
                 host.Configuration["Pry:ReplyEngine"] = "narrator"; host.Configuration["Pry:ExperimentalNarrator"] = "true";
+                host.Configuration["Pry:NarrativeProposalVersion"] = "1";
                 host.Configuration["Pry:AcceptanceApiCallLimit"] = _acceptanceLimit.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 host.Services.AddSingleton<TimeProvider>(Clock); host.Logging.ClearProviders();
             }, token: Token);

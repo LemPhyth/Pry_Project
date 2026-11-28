@@ -18,9 +18,6 @@ public sealed class ProactiveSettingsScopeTests
         var controls = Descendants(panel).ToArray();
         Assert.Equal(narrator ? 1 : 0, controls.Count(c => c.GetType().Name == "ApiCallSettingsPanel"));
         Assert.Equal(narrator ? 1 : 0, controls.Count(c => c.GetType().Name == "NarrativeLifeSettingsPanel"));
-        Assert.Contains(controls.OfType<TextBlock>(), t => t.Text?.Contains("仅适用于新叙事实验（Narrator）", StringComparison.Ordinal) == true);
-        if (!narrator)
-            Assert.Contains(controls.OfType<TextBlock>(), t => t.Text?.Contains("旧回复链继续沿用原策略", StringComparison.Ordinal) == true);
         Assert.Contains(controls.OfType<TextBlock>(), t => t.Text == (narrator ? "每日叙事评估尝试上限" : "每日最多消息数"));
     }
 

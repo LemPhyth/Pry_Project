@@ -13,7 +13,7 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
     CharacterLearningCleanup learning,
     MemoryEmbeddingService? embeddings = null, CharacterInteractionProfileService? interactionProfiles = null,
     CompanionOperationCoordinator? operations = null, Pry.Api.Narrative.NarrativeHost? narrative = null,
-    Pry.Api.Narrative.ReplyEngineOptions? engine = null)
+    Pry.Api.Narrative.ReplyEngineOptions? engine = null, LocalCredentialStore? credentials = null)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -124,7 +124,8 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
         return response with
         {
             Source = ModelSource(profile), Available = runtime.IsModelAvailable(profile), Tags = tags,
-            SelectedForEmbedding = profile.Id == runtime.ActiveEmbeddingModelId
+            SelectedForEmbedding = profile.Id == runtime.ActiveEmbeddingModelId,
+            HasApiKey = runtime.HasApiKey(profile)
         };
     }).ToArray();
 
@@ -231,6 +232,7 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
             if (id == runtime.ActiveTextModelId || id == runtime.ActiveVisionModelId || id == runtime.ActiveEmbeddingModelId)
                 throw new ResourceConflictException("model", id, "不能删除当前选中的模型，请先切换或停用该模型。");
             var updated = runtime.Preferences with { CustomModels = runtime.Preferences.CustomModels.Where(x => x.Id != id).ToArray() };
+            credentials?.Remove(id);
             await sessions.ReconfigureAsync(async ct =>
             {
                 await JsonConfiguration.SaveAsync(PreferencesPath, updated, ct); await runtime.ReloadAsync(ct);
@@ -690,6 +692,16 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
             };
             var models = runtime.Preferences.CustomModels.Where(x => x.Id != id).Append(profile).ToArray();
             var updated = runtime.Preferences with { CustomModels = models };
+            if (provider == "openai-compatible" && credentials is not null)
+            {
+                if (request.ClearApiKey) credentials.Remove(id);
+                else if (!string.IsNullOrWhiteSpace(request.ApiKey))
+                {
+                    if (request.ApiKey.Trim().Length > 512)
+                        throw new ApiValidationException("apiKey", "API 密钥长度不能超过 512");
+                    credentials.SetApiKey(id, request.ApiKey.Trim());
+                }
+            }
             await sessions.ReconfigureAsync(async ct =>
             {
                 await JsonConfiguration.SaveAsync(PreferencesPath, updated, ct); await runtime.ReloadAsync(ct);
@@ -703,7 +715,10 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
     private static SaveCustomModelRequest ToCustomRequest(SaveNetworkModelRequest request) => new(
         request.DisplayName, "openai-compatible", request.ModelName, request.BaseUrl, null, null,
         request.Capabilities, request.ContextSize, request.MaxOutputTokens, request.Temperature,
-        request.GpuLayers, request.ComputeDevice, request.EnableThinking) { Tags = request.Tags };
+        request.GpuLayers, request.ComputeDevice, request.EnableThinking)
+    {
+        Tags = request.Tags, ApiKey = request.ApiKey, ClearApiKey = request.ClearApiKey
+    };
 
     private async Task<SpeechModelResponse> SaveSpeechModelAsync(string id, SaveSpeechModelRequest request,
         bool creating, CancellationToken token)

@@ -331,14 +331,21 @@ public sealed class NarrativeRoundRunner
         // 让无视取消的 provider 也只能以超时收场。两条界都只产出"超时"这一种明确形状。
         using var timeoutSource = new CancellationTokenSource(timeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+        using var delayStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var callTask = _narrator.ProposeAsync(call, linked.Token);
-        var finished = await Task.WhenAny(callTask, Task.Delay(timeout, CancellationToken.None));
+        var delayTask = Task.Delay(timeout, delayStop.Token);
+        var finished = await Task.WhenAny(callTask, delayTask);
 
-        if (finished != callTask)
+        if (finished == callTask)
+        {
+            await delayStop.CancelAsync();
+        }
+        else
         {
             // 观测后台任务的异常，避免"未观测任务异常"最终把进程拖崩；这不是把失败改成成功。
             _ = callTask.ContinueWith(t => _ = t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            cancellationToken.ThrowIfCancellationRequested();
             return NarratorOutcome.Timeout($"一次主叙事调用超过 {timeout.TotalMilliseconds} ms 未返回，本轮按超时退出。");
         }
 

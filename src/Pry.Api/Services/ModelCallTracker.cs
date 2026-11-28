@@ -28,9 +28,12 @@ public sealed class ModelCallTracker(MemoryDatabase database, TimeProvider clock
         _current.Value = scope; return scope;
     }
     public IChatModel Wrap(IChatModel model) => model.Profile.Provider == "local-llama" ? model : new TrackedChat(model, this);
+    private static bool IsProactiveBackground(string purpose) =>
+        ApiCallPurposes.IsBackground(purpose) && purpose != ApiCallPurposes.BackgroundEmbedding;
+
     public async Task CancelBackgroundAsync(string modelId)
     {
-        foreach (var call in _active.Values.Where(x => x.ModelId == modelId && ApiCallPurposes.IsBackground(x.Purpose)))
+        foreach (var call in _active.Values.Where(x => x.ModelId == modelId && IsProactiveBackground(x.Purpose)))
         {
             try { await call.Stop.CancelAsync(); }
             catch (ObjectDisposedException) { /* The enumerated call has already finished and disposed its token. */ }
@@ -48,7 +51,7 @@ public sealed class ModelCallTracker(MemoryDatabase database, TimeProvider clock
         {
             var policy = await database.GetApiCallPolicyAsync(profile.Id, token);
             var code = await database.HasReachedApiAcceptanceLimitAsync(overallLimit, token) ? "api_acceptance_limit"
-                : ApiCallPurposes.IsBackground(identity.Purpose)
+                : IsProactiveBackground(identity.Purpose)
                 ? policy.AllowBackgroundCalls ? "api_background_limit" : "api_background_disabled" : "api_acceptance_limit";
             throw new ModelProviderException(code, "本次API调用未获得许可或已达到调用上限。", false);
         }
@@ -58,7 +61,7 @@ public sealed class ModelCallTracker(MemoryDatabase database, TimeProvider clock
         // A policy change after the SQL reservation must still cancel before sending.
         try
         {
-            if (ApiCallPurposes.IsBackground(identity.Purpose))
+            if (IsProactiveBackground(identity.Purpose))
             {
                 var policy = await database.GetApiCallPolicyAsync(profile.Id, token);
                 if (!policy.AllowBackgroundCalls || policy.Revision != revision)

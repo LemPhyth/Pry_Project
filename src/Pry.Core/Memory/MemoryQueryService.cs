@@ -81,8 +81,21 @@ public sealed class MemoryQueryService(IMemoryRepository repository, IMemorySema
                 if (cost > remaining || !topics.Add(topic)) continue;
                 selected.Add(hit); remaining -= cost;
             }
-            if (revision != await repository.RevisionAsync(query.Scope, token))
-                return Result(MemoryQueryOutcome.Rejected, [], current.Length, ranked.Count, revision, available, "memory_changed_during_retrieval");
+            var latestRevision = await repository.RevisionAsync(query.Scope, token);
+            if (revision != latestRevision && selected.Count > 0)
+            {
+                var ids = selected.Select(x => x.Memory.Record.Id).ToArray();
+                var reloaded = repository is IBoundedMemoryRepository boundedRepo
+                    ? await boundedRepo.GetByIdsAsync(query.Scope, ids, token)
+                    : await repository.ListAsync(query.Scope, token);
+                var verified = reloaded
+                    .Where(x => x.ScopeKey == query.Scope.Key && x.Record.CharacterId == query.Scope.CharacterId
+                        && x.Status == "active" && x.Confidence >= .5)
+                    .ToDictionary(x => x.Record.Id);
+                selected = selected.Where(hit => verified.TryGetValue(hit.Memory.Record.Id, out var fresh)
+                    && fresh.Revision == hit.Memory.Revision && fresh.Record.Summary == hit.Memory.Record.Summary).ToList();
+                revision = latestRevision;
+            }
             var outcome = semantic is not null && !available ? MemoryQueryOutcome.DegradedKeywordOnly
                 : selected.Count == 0 ? MemoryQueryOutcome.Empty : MemoryQueryOutcome.Ok;
             return Result(outcome, selected, current.Length, ranked.Count, revision, available,

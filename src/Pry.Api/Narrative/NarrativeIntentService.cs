@@ -88,7 +88,6 @@ public sealed class NarrativeIntentService(MemoryDatabase database, BackendRunti
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if(!options.IsNarrator)return;
-        using(var store=await OpenAsync(stoppingToken))await store.RecoverScheduledAsync(stoppingToken);
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(5),clock);
         while(await timer.WaitForNextTickAsync(stoppingToken))
         {

@@ -1,7 +1,7 @@
 namespace Pry.Core.Models;
 
 public sealed record ApiCallPolicy(string ModelId, long Revision = 0, bool AllowBackgroundCalls = false,
-    int DailyBackgroundLimit = 3);
+    int DailyBackgroundLimit = 50);
 public sealed record ApiCallIdentity(string CharacterId, string ConversationId, string Purpose,
     long TurnId, long GenerationId);
 public sealed record ApiCallRecord(string Id, string ModelId, string Purpose, DateTimeOffset StartedAtUtc,

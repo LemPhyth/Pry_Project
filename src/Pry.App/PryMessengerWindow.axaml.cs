@@ -22,7 +22,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     private readonly NarrativeFollowupActions _followups;
     private readonly NarrativeFeedbackActions _feedback;
     private readonly MessengerTurnStatus _turnStatus = new();
-    private string _replyEngine = "legacy";
+    private string _replyEngine = "narrator";
     private readonly List<ConversationRoom> _rooms = [];
     private readonly List<CharacterSummaryResponse> _characters = [];
     private readonly List<MediaAssetResponse> _attachments = [];
@@ -292,9 +292,10 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         var revision = ++_roomRevision;
         _eventCancellation?.Cancel();
         _conversationId = room.Id;
-        _replyEngine = "legacy";
+        _replyEngine = "narrator";
         _turnStatus.Reset();
         TurnErrorButton.IsVisible = false;
+        _composer.SetReplyBusy(false);
         _composer.StopTyping();
         _visibleMessages = [];
         NewMessagesButton.IsVisible = false;
@@ -312,15 +313,11 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         _changingRoom = false;
         ConversationStatusText.Text = "正在读取消息…";
         RestoreDraft(room.Id);
-        var engine = (await _api.GetConversationRuntimeAsync(room.Id)).ReplyEngine;
+        var runtimeState = await _api.GetConversationRuntimeAsync(room.Id);
         if (revision != _roomRevision) return;
-        _replyEngine = engine;
-        ConversationTitleText.Text = (engine switch
-        {
-            "narrator" => "新叙事实验 · ",
-            "legacy-scene" => "场景提示对照 · ",
-            _ => "旧回复链 · "
-        }) + room.Title;
+        _replyEngine = runtimeState.ReplyEngine;
+        _composer.SetReplyBusy(runtimeState.Started && runtimeState.Phase is not (null or "Idle" or "Suspended"));
+        ConversationTitleText.Text = room.Title;
         await ReloadMessagesAsync(room.Id, revision);
         if (revision != _roomRevision) return;
         StartEventStream(room.Id, revision);
@@ -643,35 +640,54 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     private async Task SendAsync(string? stickerId = null, bool immediate = false)
     {
         if (_conversationId is null || !_composer.CanSubmit) return;
-        var draftText = ComposerTextBox.Text ?? "";
+        var stickerOnly = stickerId is not null;
+        var draftText = stickerOnly ? "" : ComposerTextBox.Text ?? "";
         var text = draftText.Trim();
-        if (text.Length == 0 && stickerId is null && _attachments.Count == 0) return;
+        var attachments = stickerOnly ? Array.Empty<MediaAssetResponse>() : _attachments.ToArray();
+        if (text.Length == 0 && stickerId is null && attachments.Length == 0) return;
         var room = _conversationId;
         var revision = _roomRevision;
-        var draftRevision = _composer.DraftRevision;
-        var attachments = _attachments.ToArray();
         var accepted = false;
+        long clearedRevision = 0;
+        if (!stickerOnly)
+        {
+            _drafts.Remove(room);
+            SetComposerText("");
+            _attachments.Clear();
+            UpdateAttachmentButton();
+            clearedRevision = _composer.DraftRevision;
+        }
         try
         {
             accepted = await _composer.SubmitAsync(room,
-                () => ReportActivityAsync(waitForPrevious: true),
+                () => ReportActivityAsync(waitForPrevious: false),
                 () => _api.SubmitTurnAsync(room, new SubmitTurnRequest(text, stickerId, immediate,
                     AttachmentIds: attachments.Select(item => item.Id).ToArray())));
-            if (!accepted) return;
-            if (_drafts.TryGetValue(room, out var savedDraft) && savedDraft.Revision == draftRevision)
-                _drafts.Remove(room);
-            if (revision == _roomRevision && _composer.IsCurrentDraft(draftRevision))
+            if (!accepted)
             {
-                SetComposerText("");
-                _attachments.Clear();
-                UpdateAttachmentButton();
+                if (!stickerOnly && revision == _roomRevision && _composer.IsCurrentDraft(clearedRevision))
+                {
+                    SetComposerText(draftText);
+                    _attachments.AddRange(attachments);
+                    UpdateAttachmentButton();
+                }
+                return;
             }
             await RefreshRoomsWithoutSwitchAsync();
             if (revision == _roomRevision) await ReloadMessagesAsync(room, revision);
         }
         catch (Exception ex)
         {
-            if (!accepted && revision == _roomRevision) SetSending(false);
+            if (!accepted && revision == _roomRevision)
+            {
+                SetSending(false);
+                if (!stickerOnly && _composer.IsCurrentDraft(clearedRevision))
+                {
+                    SetComposerText(draftText);
+                    _attachments.AddRange(attachments);
+                    UpdateAttachmentButton();
+                }
+            }
             await ShowNoticeAsync(accepted ? "消息已送达，界面同步失败" : "未能确认消息送达", ex);
         }
     }
@@ -858,8 +874,14 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     {
         if (_conversationId is not { } room) return;
         var revision = _roomRevision;
+        ConversationStatusText.Text = "正在停止…";
         if (await _composer.StopAsync(room, () => _api.CancelTurnAsync(room)))
-            if (revision == _roomRevision) SetSending(false);
+            if (revision == _roomRevision)
+            {
+                SetSending(false);
+                _turnStatus.Outcome("已停止这轮回复");
+                ConversationStatusText.Text = "已停止这轮回复";
+            }
     }
 
     private async Task DeleteRoomAsync(ConversationRoom room) => await RunConversationMutationAsync("无法删除会话", async () =>

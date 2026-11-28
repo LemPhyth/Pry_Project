@@ -117,7 +117,11 @@ internal sealed class ModelLibraryPanel : UserControl
                      $"{x.DisplayName} {x.ModelName} {string.Join(' ', x.Tags)}".Contains(_search.Text ?? "", StringComparison.OrdinalIgnoreCase)))
         {
             var row = new StackPanel { Spacing = 8 };
-            row.Children.Add(Text(model.DisplayName, 16)); row.Children.Add(Text($"{Source(model.Source)} · {model.ModelName} · {(model.Available ? "配置可用" : "文件不可用，请恢复后刷新")}"));
+            row.Children.Add(Text(model.DisplayName, 16));
+            var availability = model.Source == "network"
+                ? (model.HasApiKey ? "已配置密钥（本机加密或环境变量）" : "未配置密钥（请编辑填写或设置环境变量）")
+                : (model.Available ? "配置可用" : "文件不可用，请恢复后刷新");
+            row.Children.Add(Text($"{Source(model.Source)} · {model.ModelName} · {availability}"));
             row.Children.Add(Text(string.Join(" / ", new[] { model.Capabilities.Text ? "聊天" : null, model.Capabilities.Vision ? "视觉" : null, model.Capabilities.Embeddings ? "记忆检索" : null }.Where(x => x is not null))));
             var tags = new TextBox { Text = string.Join(", ", model.Tags), Watermark = "标签，用逗号分隔" };
             var tagSave = ActionButton("保存标签", async () =>
@@ -143,18 +147,26 @@ internal sealed class ModelLibraryPanel : UserControl
     {
         _editor.Children.Clear(); _editor.IsVisible = true;
         _editor.Children.Add(Text(model is null ? "添加 OpenAI-compatible 网络模型" : "编辑网络模型", 18));
-        _editor.Children.Add(Text("认证使用运行环境配置。本地 GGUF 请使用刷新本地模型。"));
+        _editor.Children.Add(Text("API 密钥以本机 Windows DPAPI 加密保存，不写入 preferences.json 或备份包；若配置了环境变量 PRY_API_KEY_<ID> 则以环境变量优先。"));
         TextBox Field(string label, string? value)
         { var box = new TextBox { Text = value }; _editor.Children.Add(PryUi.Field(label, box)); return box; }
         var name = Field("显示名称", model?.DisplayName); var identifier = Field("模型标识", model?.ModelName);
         var url = Field("服务地址（远程 HTTPS；回环可 HTTP）", null);
         if (model is not null) _editor.Children.Add(Text("服务地址留空则保留原地址；输入新地址后才修改。"));
+        var apiKeyBox = new TextBox
+        {
+            PasswordChar = '•',
+            Watermark = model?.HasApiKey == true ? "已保存密钥；留空保留原密钥，输入新值可替换" : "sk-...（可选，留空则沿用环境变量）"
+        };
+        _editor.Children.Add(PryUi.Field("API 密钥（可选，本机加密保存）", apiKeyBox));
+        var clearApiKey = new CheckBox { Content = "清除此模型已保存的本机密钥", IsVisible = model?.HasApiKey == true };
+        if (model?.HasApiKey == true) _editor.Children.Add(clearApiKey);
         var chat = new CheckBox { Content = "聊天", IsChecked = model?.Capabilities.Text ?? true };
         var vision = new CheckBox { Content = "视觉", IsChecked = model?.Capabilities.Vision ?? false };
         var embedding = new CheckBox { Content = "Embedding", IsChecked = model?.Capabilities.Embeddings ?? false };
         _editor.Children.Add(PryUi.Actions(chat, vision, embedding));
-        var context = Field("上下文长度", model?.ContextSize.ToString()); var output = Field("最大输出 Token", model?.MaxOutputTokens.ToString());
-        var temperature = Field("温度", model?.Temperature.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var context = Field("上下文长度", model?.ContextSize.ToString() ?? "65536"); var output = Field("最大输出 Token", model?.MaxOutputTokens.ToString() ?? "2048");
+        var temperature = Field("温度", model?.Temperature.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "0.7");
         var thinking = new CheckBox { Content = "启用思考模式", IsChecked = model?.EnableThinking ?? false }; _editor.Children.Add(thinking);
         var tags = Field("标签", model is null ? "" : string.Join(", ", model.Tags));
         var save = ActionButton("保存网络配置", async () =>
@@ -164,8 +176,13 @@ internal sealed class ModelLibraryPanel : UserControl
             if (!(model is not null && string.IsNullOrWhiteSpace(url.Text)) && !Uri.TryCreate(url.Text, UriKind.Absolute, out _)) { url.Focus(); throw new InvalidOperationException("请填写有效服务地址"); }
             if (!int.TryParse(context.Text, out var c) || !int.TryParse(output.Text, out var o) || !double.TryParse(temperature.Text, System.Globalization.CultureInfo.InvariantCulture, out var t))
                 throw new InvalidOperationException("请填写上下文长度、输出上限和温度");
-            var request = new SaveNetworkModelRequest(name.Text, identifier.Text, url.Text ?? "", new ModelCapabilities { Text = chat.IsChecked == true, Vision = vision.IsChecked == true, Embeddings = embedding.IsChecked == true }, c, o, t, 0, "remote", thinking.IsChecked == true, Tags(tags.Text));
+            var newKey = string.IsNullOrWhiteSpace(apiKeyBox.Text) ? null : apiKeyBox.Text.Trim();
+            var request = new SaveNetworkModelRequest(name.Text, identifier.Text, url.Text ?? "",
+                new ModelCapabilities { Text = chat.IsChecked == true, Vision = vision.IsChecked == true, Embeddings = embedding.IsChecked == true },
+                c, o, t, 0, "remote", thinking.IsChecked == true, Tags(tags.Text),
+                ApiKey: newKey, ClearApiKey: clearApiKey.IsChecked == true && newKey is null);
             var saved = model is null ? await _api.CreateNetworkModelAsync(request) : await _api.UpdateNetworkModelAsync(model.Id, request);
+            apiKeyBox.Text = "";
             UpdateModels(_models.Where(x => x.Id != saved.Id).Append(saved).ToArray()); _editor.IsVisible = false; _status.Text = "网络配置已保存，当前聊天模型未改变";
         });
         var cancel = new Button { Content = "取消编辑" }; cancel.Click += (_, _) => _editor.IsVisible = false;

@@ -48,6 +48,36 @@ public static class NarrativeProseBinder
             };
         }
 
+        // Prefer exact speech-quote delimiters so repeated words in narration do not cause false ambiguity.
+        foreach (var (open, close) in new[] { ('「', '」'), ('“', '”') })
+        {
+            var delimited = open + quotedText + close;
+            var delimCount = 0;
+            var delimFirst = -1;
+            var cursor = 0;
+            while (true)
+            {
+                var idx = narrativeProse.IndexOf(delimited, cursor, StringComparison.Ordinal);
+                if (idx < 0) break;
+                delimCount++;
+                if (delimFirst < 0) delimFirst = idx + 1;
+                cursor = idx + delimited.Length;
+            }
+            if (delimCount == 1)
+            {
+                return new ProseBinding
+                {
+                    QuotedText = quotedText,
+                    ResolvedOffset = delimFirst,
+                    Failure = NarrativeContractReason.None,
+                };
+            }
+            if (delimCount > 1)
+            {
+                return new ProseBinding { QuotedText = quotedText, Failure = NarrativeContractReason.ActionBindingAmbiguous };
+            }
+        }
+
         var occurrences = 0;
         var first = -1;
         var start = 0;
