@@ -27,20 +27,25 @@ public static class NoticeContentFactory
 
     private static NoticeView Build(PryUserError described)
     {
-        var detail = new TextBlock { Text = described.Body, TextWrapping = TextWrapping.Wrap };
+        var detail = new TextBlock { Text = described.Body, TextWrapping = TextWrapping.Wrap, FontSize = 13.5, LineHeight = 21 };
         var technical = new SelectableTextBlock
         {
             Text = described.TechnicalDetail,
             TextWrapping = TextWrapping.Wrap,
-            FontSize = 13,
+            FontSize = 12,
+            LineHeight = 18,
             Foreground = PryVisualTheme.Get("Muted"),
-            Margin = new Thickness(0, 8, 0, 0),
+            Margin = new Thickness(0, 6, 0, 0),
             IsVisible = false,
         };
         var toggle = new Button
         {
             Content = "查看技术详情",
-            Padding = new Thickness(0),
+            Classes = { "ghost" },
+            FontSize = 12.5,
+            Padding = new Thickness(0, 4),
+            MinHeight = 28,
+            Foreground = PryVisualTheme.Get("Accent"),
             HorizontalAlignment = HorizontalAlignment.Left,
         };
         toggle.Click += (_, _) =>
@@ -48,7 +53,7 @@ public static class NoticeContentFactory
             technical.IsVisible = !technical.IsVisible;
             toggle.Content = technical.IsVisible ? "收起技术详情" : "查看技术详情";
         };
-        return new NoticeView(new StackPanel { Spacing = 4, Children = { detail, toggle, technical } },
+        return new NoticeView(new StackPanel { Spacing = 6, Children = { detail, toggle, technical } },
             detail, toggle, technical);
     }
 }

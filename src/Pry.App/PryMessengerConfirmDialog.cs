@@ -19,25 +19,34 @@ internal sealed class PryMessengerConfirmDialog : Window
         IReadOnlyList<MessengerDialogAction> actions, string accentColor)
     {
         Title = title;
-        Width = 540;
-        Height = 300;
+        Width = 480;
+        Height = 270;
         CanResize = false;
         SystemDecorations = SystemDecorations.None;
         ExtendClientAreaToDecorationsHint = true;
-        ExtendClientAreaChromeHints = Avalonia.Platform.ExtendClientAreaChromeHints.NoChrome;
+        ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = PryVisualTheme.Get("Canvas");
+        Background = PryVisualTheme.Get("Popup");
         Icon = CreateApplicationIcon();
 
-        var close = new Button { Content = "×", Background = Brushes.Transparent };
-        close.Width = 40; close.Height = 40; close.Padding = new Thickness(0); close.FontSize = 17;
+        var close = new Button
+        {
+            Width = 32, Height = 32, MinHeight = 32, Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(8), Background = Brushes.Transparent,
+            Content = PryIcons.Create(PryIcons.Close, 12, PryVisualTheme.Get("Muted"))
+        };
         close.Click += (_, _) => Close();
+
         var titleBar = new Border
         {
-            Height = 48, Background = PryVisualTheme.Get("Panel"), BorderBrush = PryVisualTheme.Get("Border"), BorderThickness = new Thickness(0, 0, 0, 1),
+            Height = 46,
+            Background = PryVisualTheme.Get("Header"),
+            BorderBrush = PryVisualTheme.Get("Border"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
             Child = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(24, 0, 8, 0),
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                Margin = new Thickness(20, 0, 10, 0),
                 Children =
                 {
                     new StackPanel
@@ -45,8 +54,8 @@ internal sealed class PryMessengerConfirmDialog : Window
                         Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center,
                         Children =
                         {
-                            CreateLogoImage(22),
-                            new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }
+                            CreateLogoImage(20),
+                            new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }
                         }
                     },
                     close
@@ -59,24 +68,50 @@ internal sealed class PryMessengerConfirmDialog : Window
         var actionBar = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
         foreach (var action in actions)
         {
-            var button = new Button { Content = action.Label, Margin = new Thickness(8, 8, 0, 0) };
+            var button = new Button
+            {
+                Content = action.Label,
+                CornerRadius = new CornerRadius(15),
+                Padding = new Thickness(18, 7),
+                Margin = new Thickness(8, 6, 0, 0)
+            };
             if (action.Destructive) button.Classes.Add("danger");
             else if (action.Primary) button.Classes.Add("primary");
             button.Click += (_, _) => { _result = action.Id; Close(); };
             actionBar.Children.Add(button);
         }
+
         var body = new Grid
         {
-            RowDefinitions = new RowDefinitions("*,Auto"), Margin = new Thickness(24), RowSpacing = 16,
+            RowDefinitions = new RowDefinitions("*,Auto"),
+            Margin = new Thickness(24, 18, 24, 20),
+            RowSpacing = 14,
             Children =
             {
-                new ScrollViewer { Content = new StackPanel { Spacing = 12, Children = { PryUi.Heading(heading), PryUi.Hint(message) } } },
+                new ScrollViewer
+                {
+                    Content = new StackPanel
+                    {
+                        Spacing = 10,
+                        Children = { PryUi.Heading(heading), PryUi.Hint(message) }
+                    }
+                },
                 actionBar
             }
         };
         Grid.SetRow(actionBar, 1);
-        Content = new Grid { RowDefinitions = new RowDefinitions("48,*"), Children = { titleBar, body } };
+
+        var rootGrid = new Grid { RowDefinitions = new RowDefinitions("46,*"), Children = { titleBar, body } };
         Grid.SetRow(body, 1);
+        var frame = new Border
+        {
+            Background = PryVisualTheme.Get("Popup"),
+            BorderBrush = PryVisualTheme.Get("FloatingBorder"),
+            BorderThickness = new Thickness(1),
+            Child = rootGrid
+        };
+        Content = frame;
+        Opened += (_, _) => UiMotion.AnimateScaleIn(frame, 0.96, 160);
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
     }
 

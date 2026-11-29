@@ -3,149 +3,419 @@
         x:Class="Pry.App.PryMessengerSettingsWindow"
         Background="{DynamicResource PryCanvasBrush}">
   <UserControl.Styles>
-    <Style Selector="ToggleButton"><Setter Property="Background" Value="{DynamicResource PryPanelBrush}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="12"/><Setter Property="CornerRadius" Value="10"/><Setter Property="HorizontalAlignment" Value="Stretch"/></Style>
-    <Style Selector="TextBox,ComboBox,NumericUpDown"><Setter Property="Background" Value="{DynamicResource PryCardBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/><Setter Property="CornerRadius" Value="10"/></Style>
-    <Style Selector="TextBox:focus"><Setter Property="Background" Value="{DynamicResource PryCardBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource PryAccentBrush}"/></Style>
-    <Style Selector="TextBox.shortcut-recorder"><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="HorizontalContentAlignment" Value="Center"/></Style>
-    <Style Selector="TextBox.shortcut-recorder:focus"><Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource PryAccentBrush}"/><Setter Property="BorderThickness" Value="2"/></Style>
-    <Style Selector="Button"><Setter Property="CornerRadius" Value="10"/><Setter Property="Padding" Value="16,8"/></Style>
-    <Style Selector="Button.primary"><Setter Property="Background" Value="{DynamicResource PryAccentBrush}"/><Setter Property="Foreground" Value="{DynamicResource PryAccentTextBrush}"/></Style>
-    <Style Selector="Border.card"><Setter Property="Background" Value="{DynamicResource PryCardBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="16"/><Setter Property="Padding" Value="22"/></Style>
-    <Style Selector="TabItem"><Setter Property="Width" Value="162"/><Setter Property="Height" Value="44"/><Setter Property="Margin" Value="0,0,0,6"/><Setter Property="Padding" Value="14,9"/><Setter Property="FontSize" Value="14"/><Setter Property="Background" Value="Transparent"/><Setter Property="CornerRadius" Value="12"/><Setter Property="HorizontalContentAlignment" Value="Left"/></Style>
-    <Style Selector="TabItem:selected"><Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/><Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style Selector="Button.settings-nav">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Height" Value="38"/>
+      <Setter Property="MinHeight" Value="38"/>
+      <Setter Property="Padding" Value="12,0"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryMutedBrush}"/>
+      <Setter Property="FontSize" Value="13.5"/>
+    </Style>
+    <Style Selector="Button.settings-nav:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryHoverRowBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+    </Style>
+    <Style Selector="Button.settings-nav.active">
+      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.settings-nav.active:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentBrush}"/>
+    </Style>
+    <Style Selector="ToggleButton.accordion">
+      <Setter Property="Background" Value="{DynamicResource PrySidebarBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="14,11"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="TextBox.shortcut-recorder">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBox.shortcut-recorder:focus">
+      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryAccentBrush}"/>
+      <Setter Property="BorderThickness" Value="2"/>
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource PryCardBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="16"/>
+      <Setter Property="Padding" Value="22"/>
+    </Style>
+    <Style Selector="Button.swatch">
+      <Setter Property="Width" Value="30"/>
+      <Setter Property="Height" Value="30"/>
+      <Setter Property="MinHeight" Value="30"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="CornerRadius" Value="15"/>
+      <Setter Property="Margin" Value="0,0,8,8"/>
+      <Setter Property="BorderThickness" Value="2"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/>
+    </Style>
   </UserControl.Styles>
-  <Grid RowDefinitions="Auto,*,Auto">
-    <Border Margin="28,12,28,8" Padding="14,10" CornerRadius="12" Background="{DynamicResource PryPanelBrush}" BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1">
-      <TextBlock x:Name="RuntimeText" Text="正在读取本地配置…" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/>
-    </Border>
-    <TabControl Grid.Row="1" Margin="20,4" TabStripPlacement="Left">
-      <TabItem Header="模型与 API">
-        <ScrollViewer Classes="pry-settings-scroll"><StackPanel Margin="24,12,24,28" Spacing="20" MaxWidth="820" HorizontalAlignment="Stretch">
-          <Border Classes="card"><StackPanel Spacing="12">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-              <StackPanel Spacing="4">
-                <TextBlock Text="当前使用模型" FontSize="18" FontWeight="SemiBold"/>
-                <TextBlock Text="支持本地模型与 DeepSeek / OpenAI 等任意 OpenAI 兼容外接 API。" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/>
+
+  <Grid RowDefinitions="*,Auto">
+    <Grid Grid.Row="0" ColumnDefinitions="232,*">
+      <!-- Left Categorized Settings Navigation: Everyday on Top, Deep Backend Tucked Below -->
+      <Border Grid.Column="0" Background="{DynamicResource PrySidebarBrush}"
+              BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="0,0,1,0">
+        <Grid RowDefinitions="*,Auto" Margin="14,16,14,14">
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="4">
+              <TextBlock Text="日常与陪伴" FontSize="11.5" FontWeight="SemiBold"
+                         Foreground="{DynamicResource PryMutedBrush}" Margin="10,2,0,6"/>
+              <Button x:Name="NavAppearanceButton" Classes="settings-nav active" Content="外观与主题" Click="NavAppearance_Click"/>
+              <Button x:Name="NavChatButton" Classes="settings-nav" Content="聊天体验" Click="NavChat_Click"/>
+              <Button x:Name="NavShortcutsButton" Classes="settings-nav" Content="快捷键" Click="NavShortcuts_Click"/>
+              <Button x:Name="NavProfileButton" Classes="settings-nav" Content="个人资料" Click="NavProfile_Click"/>
+
+              <Border Height="1" Background="{DynamicResource PryBorderBrush}" Margin="6,12"/>
+
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,2,0,6">
+                <TextBlock Text="后台与进阶管理" FontSize="11.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource PryMutedBrush}"/>
               </StackPanel>
-              <Button x:Name="QuickAddApiButton" Grid.Column="1" Classes="primary" Content="+ 接入外接 API" Click="QuickAddApi_Click" VerticalAlignment="Center"/>
-            </Grid>
-            <TextBlock Text="文字聊天模型" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/><ComboBox x:Name="TextModelBox" SelectionChanged="TextModel_SelectionChanged"/>
-            <TextBlock Text="视觉看图模型" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/><ComboBox x:Name="VisionModelBox"/>
-            <TextBlock Text="语音识别模型" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/><ComboBox x:Name="SpeechModelBox"/>
-            <TextBlock x:Name="DeviceText" Foreground="{DynamicResource PryMutedBrush}" FontSize="12" TextWrapping="Wrap"/>
-            <ToggleButton x:Name="AdvancedSettingsToggle" Margin="0,4,0,0" HorizontalContentAlignment="Stretch" Checked="AdvancedSettingsToggle_Changed" Unchecked="AdvancedSettingsToggle_Changed">
-              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="高级模型参数（温度 / 上下文 / GPU）" FontSize="14" FontWeight="SemiBold"/><TextBlock x:Name="AdvancedSettingsChevron" Grid.Column="1" FontFamily="Segoe Fluent Icons" Text="&#xE70D;"/></Grid>
-            </ToggleButton>
-            <Border x:Name="AdvancedSettingsPanel" IsVisible="False" Padding="16" Background="{DynamicResource PryPanelBrush}" BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1" CornerRadius="12">
-              <StackPanel Spacing="12">
-              <TextBlock Text="正在调整的模型"/><ComboBox x:Name="TuningModelBox" SelectionChanged="TuningModel_SelectionChanged" HorizontalAlignment="Stretch"/>
-              <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
-                <StackPanel><TextBlock Text="温度" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><NumericUpDown x:Name="TemperatureBox" Minimum="0" Maximum="2" Increment="0.05" FormatString="0.00"/></StackPanel>
-                <StackPanel Grid.Column="1"><TextBlock Text="最大输出 Token" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><NumericUpDown x:Name="MaxOutputBox" Minimum="16" Maximum="32768" Increment="64"/></StackPanel>
-                <StackPanel Grid.Row="1"><TextBlock Text="上下文长度" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><NumericUpDown x:Name="ContextSizeBox" Minimum="512" Maximum="1048576" Increment="512"/></StackPanel>
-                <StackPanel Grid.Row="1" Grid.Column="1"><TextBlock Text="GPU 层数" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><NumericUpDown x:Name="GpuLayersBox" Minimum="0" Maximum="999" Increment="1"/></StackPanel>
-                <StackPanel Grid.Row="2"><TextBlock Text="计算设备" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><ComboBox x:Name="ComputeDeviceBox"/></StackPanel>
-                <CheckBox Grid.Row="2" Grid.Column="1" x:Name="ThinkingBox" Content="启用思考模式" VerticalAlignment="Center"/>
-              </Grid>
-              </StackPanel>
-            </Border>
-          </StackPanel></Border>
-          <ContentControl x:Name="ModelLibraryHost"/>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-      <TabItem Header="外观与画布">
-        <ScrollViewer Classes="pry-settings-scroll"><StackPanel Margin="24,12,24,28" Spacing="20" MaxWidth="820" HorizontalAlignment="Stretch">
-          <Border Classes="card"><StackPanel Spacing="12">
-            <TextBlock Text="界面外观与陪伴氛围" FontSize="18" FontWeight="SemiBold"/>
-            <TextBlock Text="主题模式" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/><ComboBox x:Name="ThemeModeBox"/>
-            <TextBlock Text="主题强调色（#RRGGBB）" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/><TextBox x:Name="AccentColorBox" MaxLength="9"/>
-            <CheckBox x:Name="GlassEffectsBox" Content="增强沉浸画布氛围与柔和层级"/>
-            <TextBlock Text="壁纸会贯穿整个沉浸式陪伴画布，消息气泡与输入框保持清透易读。" Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap" FontSize="13"/>
-            <TextBlock Text="壁纸不透明度" FontSize="13"/><Slider x:Name="BackgroundOpacityBox" Minimum="0" Maximum="1"/>
-            <TextBlock Text="背景柔和遮罩" FontSize="13"/><Slider x:Name="BackgroundDimBox" Minimum="0" Maximum="0.85"/>
-            <TextBlock Text="背景模糊半径" FontSize="13"/><Slider x:Name="BackgroundBlurBox" Minimum="0" Maximum="32"/>
-            <TextBlock Text="聊天背景图" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/>
-            <Border Width="320" Height="180" HorizontalAlignment="Left" Background="{DynamicResource PryCanvasBrush}" BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1" CornerRadius="14" ClipToBounds="True"><Grid><TextBlock Text="未设置背景" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource PryMutedBrush}"/><Image x:Name="BackgroundPreview" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality"/></Grid></Border>
-            <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="选择背景图" Click="ChooseBackground_Click"/><Button Content="清除背景" Click="ClearBackground_Click"/></StackPanel>
-          </StackPanel></Border>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-      <TabItem Header="聊天体验">
-        <ScrollViewer Classes="pry-settings-scroll"><StackPanel Margin="24,12,24,28" Spacing="20" MaxWidth="820" HorizontalAlignment="Stretch">
-          <Border Classes="card"><StackPanel Spacing="12">
-            <TextBlock Text="回复节奏" FontSize="18" FontWeight="SemiBold"/>
-            <CheckBox x:Name="SplitRepliesBox" Content="将回复拆成更自然的短消息气泡"/>
-            <CheckBox x:Name="ListeningSignalsBox" Content="等待较久时发送倾听反馈"/>
-            <TextBlock Text="输入停顿合并时间（毫秒）" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/>
-            <NumericUpDown x:Name="DebounceBox" Minimum="200" Maximum="10000" Increment="100"/>
-            <TextBlock Text="回复风格提示（可选）" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/>
-            <TextBox x:Name="StyleInstructionBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxLength="1000" Watermark="例如：语气更轻松一点、回复尽量简短口语化…"/>
-            <ToggleButton x:Name="ExplicitFeedbackToggle" Margin="0,8,0,0" HorizontalContentAlignment="Stretch" Checked="ExplicitFeedbackToggle_Changed" Unchecked="ExplicitFeedbackToggle_Changed">
-              <Grid ColumnDefinitions="*,Auto"><TextBlock Text="高级设置" FontSize="14" FontWeight="SemiBold"/><TextBlock x:Name="ExplicitFeedbackChevron" Grid.Column="1" FontFamily="Segoe Fluent Icons" Text="&#xE70D;"/></Grid>
-            </ToggleButton>
-            <Border x:Name="ExplicitFeedbackPanel" IsVisible="False" Padding="16" Background="{DynamicResource PryPanelBrush}" BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1" CornerRadius="12">
-              <StackPanel Spacing="10">
-                <CheckBox x:Name="ExplicitFeedbackBox" Content="在她的回复上显示「就是这样／别这样说」"/>
-                <TextBlock Text="默认关闭：说话习惯靠慢慢相处打磨。打开后可以在某条回复上明确指出哪个说法要保留、哪个不再使用。" Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap" FontSize="13"/>
+              <Button x:Name="NavModelsButton" Classes="settings-nav" Content="模型与外接 API" Click="NavModels_Click"/>
+              <Button x:Name="NavProactiveButton" Classes="settings-nav" Content="主动联系与后台额度" Click="NavProactive_Click"/>
+              <Button x:Name="NavBackupButton" Classes="settings-nav" Content="数据备份与恢复" Click="NavBackup_Click"/>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- Compact Runtime Status Card tucked cleanly at bottom of sidebar -->
+          <Border Grid.Row="1" Margin="0,12,0,0" Padding="12,10" CornerRadius="12"
+                  Background="{DynamicResource PryCardBrush}" BorderBrush="{DynamicResource PryBorderBrush}"
+                  BorderThickness="1">
+            <StackPanel Spacing="4">
+              <TextBlock Text="本地宿主状态" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource PryMutedBrush}"/>
+              <TextBlock x:Name="RuntimeText" Text="正在读取本地配置…" FontSize="12" LineHeight="17"
+                         Foreground="{DynamicResource PryTextBrush}" TextWrapping="Wrap"/>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </Border>
+
+      <!-- Right Content Area -->
+      <ScrollViewer x:Name="SettingsScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto">
+        <Grid Margin="28,20,28,32" MaxWidth="860" HorizontalAlignment="Stretch">
+
+          <!-- 1. 外观与主题 -->
+          <StackPanel x:Name="AppearanceSection" Spacing="18">
+            <Border Classes="card">
+              <StackPanel Spacing="14">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="界面外观与陪伴氛围" FontSize="18" FontWeight="SemiBold"/>
+                  <TextBlock Text="挑选深浅模式与主题强调色，打造舒适的桌面陪伴空间。" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/>
+                </StackPanel>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="主题模式" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                    <ComboBox x:Name="ThemeModeBox"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="6">
+                    <TextBlock Text="自定义强调色（#RRGGBB）" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                    <TextBox x:Name="AccentColorBox" MaxLength="9"/>
+                  </StackPanel>
+                </Grid>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="快速选择强调色" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                  <WrapPanel x:Name="AccentSwatchPanel"/>
+                </StackPanel>
+                <CheckBox x:Name="GlassEffectsBox" Content="增强画布氛围与柔和层级"/>
               </StackPanel>
             </Border>
-          </StackPanel></Border>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-      <TabItem Header="快捷键">
-        <ScrollViewer Classes="pry-settings-scroll"><StackPanel Margin="24,12,24,28" Spacing="20" MaxWidth="820" HorizontalAlignment="Stretch">
-          <Border Classes="card"><StackPanel Spacing="14">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-              <StackPanel Spacing="4">
-                <TextBlock Text="键盘快捷键（点击直接按键录制）" FontSize="18" FontWeight="SemiBold"/>
-                <TextBlock Text="点击下方任意快捷键栏后，直接按下你想绑定的按键或组合键即可录入；保存时自动校验冲突。" Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap" FontSize="13"/>
+
+            <Border Classes="card">
+              <StackPanel Spacing="14">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="聊天布局与界面版本（含老版 UI 切换）" FontSize="17" FontWeight="SemiBold"/>
+                  <TextBlock Text="可在现代三栏陪伴版与经典双栏沉浸卡片版（老版 UI）之间即时切换，并自定义气泡字号、头像尺寸与状态提示。"
+                             Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap" FontSize="13"/>
+                </StackPanel>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="主界面 UI 方案" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                  <ComboBox x:Name="MainWindowLayoutBox"/>
+                </StackPanel>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="聊天气泡与输入栏边界样式" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                  <ComboBox x:Name="ChatComposerStyleBox"/>
+                </StackPanel>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                  <StackPanel Spacing="2">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="消息头像尺寸" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
+                      <TextBlock x:Name="AvatarSizeValue" Grid.Column="1" FontSize="12" Foreground="{DynamicResource PryMutedBrush}"/>
+                    </Grid>
+                    <Slider x:Name="AvatarSizeBox" Minimum="32" Maximum="60" TickFrequency="2" IsSnapToTickEnabled="True"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="气泡文字字号" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
+                      <TextBlock x:Name="BubbleFontSizeValue" Grid.Column="1" FontSize="12" Foreground="{DynamicResource PryMutedBrush}"/>
+                    </Grid>
+                    <Slider x:Name="BubbleFontSizeBox" Minimum="12" Maximum="20" TickFrequency="0.5" IsSnapToTickEnabled="True"/>
+                  </StackPanel>
+                </Grid>
+                <CheckBox x:Name="ShowComposerStatusHintBox" Content="在输入栏显示连接、互动与回复状态提示文字（默认关闭）"/>
               </StackPanel>
-              <Button Grid.Column="1" Content="恢复默认" Click="ResetShortcuts_Click" VerticalAlignment="Center"/>
-            </Grid>
-            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="14">
-              <StackPanel Spacing="4"><TextBlock Text="发送消息" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="SendShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
-              <StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="输入框换行" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="NewLineShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
-              <StackPanel Grid.Row="1" Spacing="4"><TextBlock Text="立即发送回复" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="SendImmediatelyShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
-              <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4"><TextBlock Text="停止当前回复" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="CancelReplyShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
-              <StackPanel Grid.Row="2" Spacing="4"><TextBlock Text="新建对话" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="NewConversationShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
-              <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4"><TextBlock Text="打开表情面板" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="OpenStickersShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
-              <StackPanel Grid.Row="3" Spacing="4"><TextBlock Text="打开角色资料" FontSize="13" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="OpenCharacterShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
-            </Grid>
-            <Border Padding="14,10" CornerRadius="10" Background="{DynamicResource PryPanelBrush}">
-              <TextBlock Text="内置固定导航快捷键：Ctrl+B 展开/收起历史抽屉 · Ctrl+F 搜索历史对话 · Ctrl+1/2/3 切换陪伴/角色/记忆 · Ctrl+, 打开设置 · Esc 关闭浮层或停止回复" FontSize="12" Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap"/>
             </Border>
-          </StackPanel></Border>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-      <TabItem Header="主动与额度">
-        <ScrollViewer Classes="pry-settings-scroll"><StackPanel Margin="24,12,24,28" Spacing="20" MaxWidth="820" HorizontalAlignment="Stretch">
-          <ContentControl x:Name="ProactiveSettingsHost"/>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-      <TabItem Header="个人资料">
-        <ScrollViewer Classes="pry-settings-scroll"><StackPanel Margin="24,12,24,28" Spacing="20" MaxWidth="820" HorizontalAlignment="Stretch">
-          <Border Classes="card"><StackPanel Spacing="12">
-            <TextBlock Text="你的资料" FontSize="18" FontWeight="SemiBold"/>
-            <Grid ColumnDefinitions="72,*" ColumnSpacing="16">
-              <Border Width="64" Height="64" CornerRadius="20" Background="{DynamicResource PrySelectionBrush}" ClipToBounds="True"><Grid><TextBlock Text="你" HorizontalAlignment="Center" VerticalAlignment="Center"/><Image x:Name="UserAvatarPreview" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality"/></Grid></Border>
-              <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center"><Button Content="选择头像" Click="ChooseUserAvatar_Click" HorizontalAlignment="Left"/><Button Content="移除头像" Click="ClearUserAvatar_Click" HorizontalAlignment="Left"/></StackPanel>
-            </Grid>
-            <TextBlock Text="显示名称" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/><TextBox x:Name="DisplayNameBox" MaxLength="60"/>
-            <TextBlock Text="个性签名" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/><TextBox x:Name="SignatureBox" MaxLength="160"/>
-          </StackPanel></Border>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-      <TabItem Header="数据与备份">
-        <ScrollViewer Classes="pry-settings-scroll"><StackPanel Margin="24,12,24,28" Spacing="20" MaxWidth="820" HorizontalAlignment="Stretch">
-          <ContentControl x:Name="BackupRestoreHost"/>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-    </TabControl>
-    <Border Grid.Row="2" BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="0,1,0,0" Background="{DynamicResource PryPanelBrush}" Padding="28,12">
-      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-        <TextBlock TextWrapping="Wrap" x:Name="StatusText" Foreground="{DynamicResource PryMutedBrush}" VerticalAlignment="Center"/>
+
+            <Border Classes="card">
+              <StackPanel Spacing="14">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="聊天背景壁纸" FontSize="17" FontWeight="SemiBold"/>
+                  <TextBlock Text="壁纸会柔和铺展在聊天画布之后，气泡与输入框始终保持清透易读。" Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap" FontSize="13"/>
+                </StackPanel>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="20">
+                  <Border Width="260" Height="150" Background="{DynamicResource PryCanvasBrush}"
+                          BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1"
+                          CornerRadius="14" ClipToBounds="True">
+                    <Grid>
+                      <TextBlock Text="未设置背景" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                      <Image x:Name="BackgroundPreview" IsVisible="False" Stretch="UniformToFill"
+                             RenderOptions.BitmapInterpolationMode="HighQuality"/>
+                    </Grid>
+                  </Border>
+                  <StackPanel Grid.Column="1" Spacing="10" VerticalAlignment="Center">
+                    <StackPanel Spacing="2">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="壁纸不透明度" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
+                        <TextBlock x:Name="BackgroundOpacityValue" Grid.Column="1" FontSize="12" Foreground="{DynamicResource PryMutedBrush}"/>
+                      </Grid>
+                      <Slider x:Name="BackgroundOpacityBox" Minimum="0" Maximum="1"/>
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="背景柔和遮罩" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
+                        <TextBlock x:Name="BackgroundDimValue" Grid.Column="1" FontSize="12" Foreground="{DynamicResource PryMutedBrush}"/>
+                      </Grid>
+                      <Slider x:Name="BackgroundDimBox" Minimum="0" Maximum="0.85"/>
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="背景模糊半径" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
+                        <TextBlock x:Name="BackgroundBlurValue" Grid.Column="1" FontSize="12" Foreground="{DynamicResource PryMutedBrush}"/>
+                      </Grid>
+                      <Slider x:Name="BackgroundBlurBox" Minimum="0" Maximum="32"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Classes="primary" Content="选择背景图" Click="ChooseBackground_Click"/>
+                  <Button Content="清除背景" Click="ClearBackground_Click"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="14">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="桌面桌宠（支持多桌宠与自定义导入）" FontSize="17" FontWeight="SemiBold"/>
+                  <TextBlock Text="桌宠模块已与主程序解耦：除默认普莱猫耳蝴蝶结与星芒挂饰外，支持一键导入自定义图片桌宠或放入多状态桌宠包文件夹。"
+                             Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap" FontSize="13"/>
+                </StackPanel>
+                <CheckBox x:Name="DesktopPetEnabledBox" Content="启用桌面桌宠（同时可在主窗口顶部或系统托盘随时开关）"/>
+                <CheckBox x:Name="DesktopPetAlwaysOnTopBox" Content="桌宠窗口始终置顶"/>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="当前桌宠外观" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
+                  <ComboBox x:Name="DesktopPetProviderBox" HorizontalAlignment="Stretch"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Classes="primary" Content="+ 导入自定义图片桌宠" Click="ImportCustomPet_Click"/>
+                  <Button Content="打开自定义桌宠目录" Click="OpenCustomPetFolder_Click"/>
+                  <Button Content="刷新列表" Click="RefreshCustomPets_Click"/>
+                </StackPanel>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="对话框展开方向" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
+                  <ComboBox x:Name="DesktopPetExpandDirectionBox" HorizontalAlignment="Stretch"/>
+                </StackPanel>
+                <StackPanel Spacing="4">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="桌宠缩放尺寸" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
+                    <TextBlock x:Name="DesktopPetScaleValue" Grid.Column="1" FontSize="12" Foreground="{DynamicResource PryMutedBrush}"/>
+                  </Grid>
+                  <Slider x:Name="DesktopPetScaleBox" Minimum="0.5" Maximum="2.0" TickFrequency="0.05"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- 2. 聊天体验 -->
+          <StackPanel x:Name="ChatSection" IsVisible="False" Spacing="18">
+            <Border Classes="card">
+              <StackPanel Spacing="14">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="聊天与回复节奏" FontSize="18" FontWeight="SemiBold"/>
+                  <TextBlock Text="调整短消息拆分、连续输入合并间隔与整体回复语气。" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/>
+                </StackPanel>
+                <CheckBox x:Name="SplitRepliesBox" Content="将回复拆成更自然的短消息气泡"/>
+                <CheckBox x:Name="ListeningSignalsBox" Content="等待较久时发送倾听反馈"/>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="输入停顿合并时间（毫秒）" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                  <NumericUpDown x:Name="DebounceBox" Minimum="200" Maximum="10000" Increment="100"/>
+                </StackPanel>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="回复风格提示（可选）" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                  <TextBox x:Name="StyleInstructionBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="92"
+                           MaxLength="1000" Watermark="例如：语气更轻松一点、回复尽量简短口语化…"/>
+                </StackPanel>
+                <ToggleButton x:Name="ExplicitFeedbackToggle" Classes="accordion" Margin="0,4,0,0"
+                              Checked="ExplicitFeedbackToggle_Changed" Unchecked="ExplicitFeedbackToggle_Changed">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="高级设置" FontSize="14" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="ExplicitFeedbackChevron" Grid.Column="1" Text="▾" FontSize="14" Foreground="{DynamicResource PryMutedBrush}"/>
+                  </Grid>
+                </ToggleButton>
+                <Border x:Name="ExplicitFeedbackPanel" IsVisible="False" Padding="16" Background="{DynamicResource PrySidebarBrush}"
+                        BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1" CornerRadius="12">
+                  <StackPanel Spacing="10">
+                    <CheckBox x:Name="ExplicitFeedbackBox" Content="在她的回复上显示「就是这样／别这样说」"/>
+                    <TextBlock Text="默认关闭：说话习惯靠慢慢相处打磨。打开后可以在某条回复上明确指出哪个说法要保留、哪个不再使用。"
+                               Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap" FontSize="12.5"/>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- 3. 快捷键 -->
+          <StackPanel x:Name="ShortcutsSection" IsVisible="False" Spacing="18">
+            <Border Classes="card">
+              <StackPanel Spacing="16">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="键盘快捷键（点击直接按键录制）" FontSize="18" FontWeight="SemiBold"/>
+                    <TextBlock Text="点击下方任意按键栏后，直接按下想绑定的按键或组合键即可录入；保存时自动校验冲突。"
+                               Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap" FontSize="13"/>
+                  </StackPanel>
+                  <Button Grid.Column="1" Content="恢复默认" Click="ResetShortcuts_Click" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="14">
+                  <StackPanel Spacing="5"><TextBlock Text="发送消息" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="SendShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="5"><TextBlock Text="输入框换行" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="NewLineShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
+                  <StackPanel Grid.Row="1" Spacing="5"><TextBlock Text="立即发送回复" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="SendImmediatelyShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
+                  <StackPanel Grid.Row="1" Grid.Column="1" Spacing="5"><TextBlock Text="停止当前回复" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="CancelReplyShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
+                  <StackPanel Grid.Row="2" Spacing="5"><TextBlock Text="新建对话" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="NewConversationShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
+                  <StackPanel Grid.Row="2" Grid.Column="1" Spacing="5"><TextBlock Text="打开表情面板" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="OpenStickersShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
+                  <StackPanel Grid.Row="3" Spacing="5"><TextBlock Text="打开角色资料" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><TextBox x:Name="OpenCharacterShortcutBox" Classes="shortcut-recorder" Tag="ShortcutRecorder" IsReadOnly="True"/></StackPanel>
+                </Grid>
+                <Border Padding="14,10" CornerRadius="10" Background="{DynamicResource PrySidebarBrush}"
+                        BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1">
+                  <TextBlock Text="内置导航快捷键：Ctrl+B 展开/收起消息列表 · Ctrl+F 搜索对话 · Ctrl+1/2/3 切换消息/角色/记忆 · Ctrl+, 打开设置 · Esc 关闭浮层或停止回复"
+                             FontSize="12" Foreground="{DynamicResource PryMutedBrush}" TextWrapping="Wrap"/>
+                </Border>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- 4. 个人资料 -->
+          <StackPanel x:Name="ProfileSection" IsVisible="False" Spacing="18">
+            <Border Classes="card">
+              <StackPanel Spacing="16">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="个人资料" FontSize="18" FontWeight="SemiBold"/>
+                  <TextBlock Text="你的头像和昵称会展示在聊天左侧导航栏与消息气泡旁。" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/>
+                </StackPanel>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="18">
+                  <Border Width="72" Height="72" CornerRadius="36" Background="{DynamicResource PrySelectionBrush}"
+                          BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1" ClipToBounds="True">
+                    <Grid>
+                      <TextBlock Text="你" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      <Image x:Name="UserAvatarPreview" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="MediumQuality"/>
+                    </Grid>
+                  </Border>
+                  <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center" Orientation="Horizontal">
+                    <Button Classes="primary" Content="选择头像" Click="ChooseUserAvatar_Click"/>
+                    <Button Content="移除头像" Click="ClearUserAvatar_Click"/>
+                  </StackPanel>
+                </Grid>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="显示名称" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                  <TextBox x:Name="DisplayNameBox" MaxLength="60"/>
+                </StackPanel>
+                <StackPanel Spacing="6">
+                  <TextBlock Text="个性签名" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+                  <TextBox x:Name="SignatureBox" MaxLength="160" Watermark="写一句简介或此刻的心情…"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- 5. 后台：模型与外接 API -->
+          <StackPanel x:Name="ModelsSection" IsVisible="False" Spacing="18">
+            <Border Classes="card">
+              <StackPanel Spacing="14">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="当前使用模型" FontSize="18" FontWeight="SemiBold"/>
+                    <TextBlock Text="支持本地模型与 DeepSeek / OpenAI 等任意 OpenAI 兼容外接 API。" Foreground="{DynamicResource PryMutedBrush}" FontSize="13"/>
+                  </StackPanel>
+                  <Button x:Name="QuickAddApiButton" Grid.Column="1" Classes="primary" Content="+ 接入外接 API"
+                          CornerRadius="16" Click="QuickAddApi_Click" VerticalAlignment="Center"/>
+                </Grid>
+                <StackPanel Spacing="6"><TextBlock Text="文字聊天模型" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/><ComboBox x:Name="TextModelBox" SelectionChanged="TextModel_SelectionChanged"/></StackPanel>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+                  <StackPanel Spacing="6"><TextBlock Text="视觉看图模型" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/><ComboBox x:Name="VisionModelBox"/></StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="6"><TextBlock Text="语音识别模型" Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/><ComboBox x:Name="SpeechModelBox"/></StackPanel>
+                </Grid>
+                <TextBlock x:Name="DeviceText" Foreground="{DynamicResource PryMutedBrush}" FontSize="12" TextWrapping="Wrap"/>
+                <ToggleButton x:Name="AdvancedSettingsToggle" Classes="accordion" Margin="0,4,0,0"
+                              Checked="AdvancedSettingsToggle_Changed" Unchecked="AdvancedSettingsToggle_Changed">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="高级模型参数（温度 / 上下文 / GPU）" FontSize="14" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="AdvancedSettingsChevron" Grid.Column="1" Text="▾" FontSize="14" Foreground="{DynamicResource PryMutedBrush}"/>
+                  </Grid>
+                </ToggleButton>
+                <Border x:Name="AdvancedSettingsPanel" IsVisible="False" Padding="18" Background="{DynamicResource PrySidebarBrush}"
+                        BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1" CornerRadius="12">
+                  <StackPanel Spacing="12">
+                    <StackPanel Spacing="5"><TextBlock Text="正在调整的模型" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><ComboBox x:Name="TuningModelBox" SelectionChanged="TuningModel_SelectionChanged" HorizontalAlignment="Stretch"/></StackPanel>
+                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="12">
+                      <StackPanel Spacing="5"><TextBlock Text="温度" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><NumericUpDown x:Name="TemperatureBox" Minimum="0" Maximum="2" Increment="0.05" FormatString="0.00"/></StackPanel>
+                      <StackPanel Grid.Column="1" Spacing="5"><TextBlock Text="最大输出 Token" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><NumericUpDown x:Name="MaxOutputBox" Minimum="16" Maximum="32768" Increment="64"/></StackPanel>
+                      <StackPanel Grid.Row="1" Spacing="5"><TextBlock Text="上下文长度" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><NumericUpDown x:Name="ContextSizeBox" Minimum="512" Maximum="1048576" Increment="512"/></StackPanel>
+                      <StackPanel Grid.Row="1" Grid.Column="1" Spacing="5"><TextBlock Text="GPU 层数" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><NumericUpDown x:Name="GpuLayersBox" Minimum="0" Maximum="999" Increment="1"/></StackPanel>
+                      <StackPanel Grid.Row="2" Spacing="5"><TextBlock Text="计算设备" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/><ComboBox x:Name="ComputeDeviceBox"/></StackPanel>
+                      <CheckBox Grid.Row="2" Grid.Column="1" x:Name="ThinkingBox" Content="启用思考模式" VerticalAlignment="Center"/>
+                    </Grid>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </Border>
+            <ContentControl x:Name="ModelLibraryHost"/>
+          </StackPanel>
+
+          <!-- 6. 后台：主动与额度 -->
+          <StackPanel x:Name="ProactiveSection" IsVisible="False" Spacing="18">
+            <ContentControl x:Name="ProactiveSettingsHost"/>
+          </StackPanel>
+
+          <!-- 7. 后台：数据与备份 -->
+          <StackPanel x:Name="BackupSection" IsVisible="False" Spacing="18">
+            <ContentControl x:Name="BackupRestoreHost"/>
+          </StackPanel>
+        </Grid>
+      </ScrollViewer>
+    </Grid>
+
+    <!-- Sticky Save Action Footer -->
+    <Border Grid.Row="1" BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="0,1,0,0"
+            Background="{DynamicResource PryPanelBrush}" Padding="24,12">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" Foreground="{DynamicResource PryMutedBrush}"
+                   FontSize="13" VerticalAlignment="Center"/>
         <Button Grid.Column="1" Content="取消" Click="Cancel_Click"/>
-        <Button Grid.Column="2" Classes="primary" Content="保存设置" Click="Save_Click"/>
+        <Button Grid.Column="2" Classes="primary" Content="保存设置" CornerRadius="16" Padding="22,8" Click="Save_Click"/>
       </Grid>
     </Border>
   </Grid>

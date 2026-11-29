@@ -1,250 +1,764 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="Pry.App.PryMessengerWindow" Width="1200" Height="820" MinWidth="860" MinHeight="620"
-        Title="Pry · 陪伴空间" Icon="/Assets/Pry.ico" SystemDecorations="None"
+        x:Class="Pry.App.PryMessengerWindow" Width="1240" Height="820" MinWidth="820" MinHeight="600"
+        Title="Pry · 陪伴空间" Icon="/Assets/Pry.ico" SystemDecorations="None" UseLayoutRounding="True"
         Background="{DynamicResource PryCanvasBrush}" ExtendClientAreaToDecorationsHint="True"
         ExtendClientAreaChromeHints="NoChrome">
   <Window.Styles>
-    <Style Selector="FlyoutPresenter"><Setter Property="Background" Value="{DynamicResource PryCardBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource PryFloatingBorderBrush}"/><Setter Property="CornerRadius" Value="16"/></Style>
-    <Style Selector="Button.nav">
-      <Setter Property="MinWidth" Value="68"/><Setter Property="Height" Value="34"/>
-      <Setter Property="Padding" Value="16,0"/><Setter Property="CornerRadius" Value="17"/>
-      <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource PryMutedBrush}"/>
-      <Setter Property="FontSize" Value="14"/>
+    <Style Selector="FlyoutPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryPopupBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryFloatingBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="14"/>
     </Style>
-    <Style Selector="Button.nav.active">
-      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+    <Style Selector="FlyoutPresenter.sticker-flyout">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+    </Style>
+
+    <!-- Far-left QQ Navigation Rail buttons -->
+    <Style Selector="Button.rail-btn">
+      <Setter Property="Width" Value="44"/>
+      <Setter Property="Height" Value="44"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryMutedBrush}"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.rail-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryHoverRowBrush}"/>
       <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+    </Style>
+    <Style Selector="Button.rail-btn.active">
+      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentBrush}"/>
+    </Style>
+    <Style Selector="Button.rail-btn.active:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentBrush}"/>
+    </Style>
+
+    <!-- Header & Composer icon buttons -->
+    <Style Selector="Button.icon-btn">
+      <Setter Property="Width" Value="34"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="MinHeight" Value="34"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="CornerRadius" Value="9"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryMutedBrush}"/>
+    </Style>
+    <Style Selector="Button.icon-btn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryHoverRowBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+    </Style>
+    <Style Selector="Button.icon-btn.active">
+      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentBrush}"/>
+    </Style>
+    <Style Selector="Button.icon-btn.active:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentBrush}"/>
+    </Style>
+
+    <!-- Compact filter & chip buttons -->
+    <Style Selector="Button.chip">
+      <Setter Property="MinHeight" Value="26"/>
+      <Setter Property="Height" Value="26"/>
+      <Setter Property="Padding" Value="11,0"/>
+      <Setter Property="CornerRadius" Value="13"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryMutedBrush}"/>
+    </Style>
+    <Style Selector="Button.chip:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryHoverRowBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+    </Style>
+    <Style Selector="Button.chip.active">
+      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentBrush}"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
+    <Style Selector="Button.chip.active:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentBrush}"/>
+    </Style>
+
     <Style Selector="Button.pill">
-      <Setter Property="Height" Value="36"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="MinHeight" Value="32"/>
       <Setter Property="Padding" Value="14,0"/>
-      <Setter Property="CornerRadius" Value="18"/>
+      <Setter Property="CornerRadius" Value="16"/>
+      <Setter Property="FontSize" Value="12.5"/>
       <Setter Property="Background" Value="{DynamicResource PryFloatingSurfaceBrush}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource PryFloatingBorderBrush}"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
     </Style>
-    <Style Selector="Button#HistoryButton.active">
-      <Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/>
-      <Setter Property="BorderBrush" Value="{DynamicResource PryAccentBrush}"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
+    <Style Selector="Button.starter-chip">
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="Padding" Value="14,6"/>
+      <Setter Property="CornerRadius" Value="16"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Background" Value="{DynamicResource PryCardBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
     </Style>
-    <Style Selector="Button.icon-circle">
-      <Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/>
-      <Setter Property="Padding" Value="0"/><Setter Property="CornerRadius" Value="18"/>
+    <Style Selector="Button.drawer-item">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
       <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Padding" Value="12,10"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="FontSize" Value="13"/>
     </Style>
-    <Style Selector="Button.icon-circle:pointerover">
-      <Setter Property="Background" Value="{DynamicResource PryButtonHoverBrush}"/>
+    <Style Selector="Button.drawer-item:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryHoverRowBrush}"/>
     </Style>
-    <Style Selector="Button.icon"><Setter Property="Width" Value="36"/><Setter Property="Height" Value="36"/><Setter Property="Padding" Value="0"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Background" Value="Transparent"/></Style>
-    <Style Selector="Button.window-control"><Setter Property="Width" Value="36"/><Setter Property="Height" Value="32"/><Setter Property="Padding" Value="0"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource PryMutedBrush}"/></Style>
-    <Style Selector="ListBoxItem"><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0,3"/><Setter Property="CornerRadius" Value="12"/></Style>
-    <Style Selector="TextBox"><Setter Property="Background" Value="{DynamicResource PryCardBrush}"/><Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/><Setter Property="CornerRadius" Value="12"/></Style>
-    <Style Selector="TextBox:focus"><Setter Property="BorderBrush" Value="{DynamicResource PryFocusBrush}"/></Style>
-    <Style Selector="Button.character-choice:focus"><Setter Property="BorderBrush" Value="{DynamicResource PryFocusBrush}"/><Setter Property="BorderThickness" Value="2"/></Style>
-    <Style Selector="FlyoutPresenter.sticker-flyout"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/></Style>
-  </Window.Styles>
-  <Grid RowDefinitions="60,*">
-    <!-- Full-canvas immersive backdrop spanning title bar and workspace -->
-    <Grid Grid.RowSpan="2" ClipToBounds="True" IsHitTestVisible="False">
-      <Border x:Name="AmbientCanvasBackdrop" Background="{DynamicResource PryCanvasBrush}"/>
-      <Ellipse x:Name="AmbientGlowOrb" Width="620" Height="360" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-160,0,0"
-               Fill="{DynamicResource PryAmbientGlowBrush}" Opacity="0.85">
-        <Ellipse.Effect><BlurEffect Radius="90"/></Ellipse.Effect>
-      </Ellipse>
-      <Image x:Name="DefaultBrandBackground" IsVisible="False"/>
-      <Image x:Name="AppBackgroundImage" Stretch="UniformToFill" IsVisible="False" RenderOptions.BitmapInterpolationMode="HighQuality"/>
-      <Border x:Name="ChatBackdropVeil" Background="{DynamicResource PryCanvasBrush}" Opacity="0"/>
-    </Grid>
 
-    <!-- Floating capsule top navigation bar (no model switcher on main chat per design) -->
-    <Border x:Name="TitleBarSurface" Background="Transparent" PointerPressed="TitleBar_PointerPressed" ZIndex="30">
-      <Grid ColumnDefinitions="*,Auto,*" Margin="18,10,12,6">
-        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <Border Width="32" Height="32" Background="{DynamicResource PryFloatingSurfaceBrush}" BorderBrush="{DynamicResource PryFloatingBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="4">
-            <Image Source="/Assets/P_logo_2048.png" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"/>
-          </Border>
-          <TextBlock Text="Pry" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,4,0"/>
-          <Button x:Name="HistoryButton" Classes="pill" Content="历史对话" Click="ToggleSidebar_Click" VerticalAlignment="Center" ToolTip.Tip="展开或收起历史对话（Ctrl+B）"/>
+    <!-- Frameless Windows caption buttons -->
+    <Style Selector="Button.window-control">
+      <Setter Property="Width" Value="36"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryMutedBrush}"/>
+    </Style>
+    <Style Selector="Button.window-control:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryHoverRowBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+    </Style>
+    <Style Selector="Button.window-close:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryDangerHoverBrush}"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+    </Style>
+
+    <!-- Message hover quick action buttons (instant opacity toggle, zero per-row animation overhead) -->
+    <Style Selector="Border.msg-row StackPanel.msg-hover-bar">
+      <Setter Property="Opacity" Value="0"/>
+    </Style>
+    <Style Selector="Border.msg-row:pointerover StackPanel.msg-hover-bar">
+      <Setter Property="Opacity" Value="1"/>
+    </Style>
+    <Style Selector="Button.msg-mini-btn">
+      <Setter Property="MinHeight" Value="24"/>
+      <Setter Property="Height" Value="24"/>
+      <Setter Property="Padding" Value="7,0"/>
+      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="Background" Value="{DynamicResource PryCardBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryMutedBrush}"/>
+    </Style>
+
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Margin" Value="6,2"/>
+      <Setter Property="CornerRadius" Value="10"/>
+    </Style>
+    <Style Selector="Button.character-choice:focus">
+      <Setter Property="BorderBrush" Value="{DynamicResource PryFocusBrush}"/>
+      <Setter Property="BorderThickness" Value="2"/>
+    </Style>
+    <Style Selector="TextBox.borderless-input">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style Selector="TextBox.borderless-input:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style Selector="TextBox.borderless-input:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+    <Style Selector="TextBox.borderless-input:disabled /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+    </Style>
+  </Window.Styles>
+
+  <Grid x:Name="RootShell" ColumnDefinitions="64,Auto,*">
+    <!-- ================================================================ -->
+    <!-- COLUMN 0: Far-Left QQ NT Slim Navigation Rail                    -->
+    <!-- ================================================================ -->
+    <Border x:Name="NavRail" Grid.Column="0" Background="{DynamicResource PryRailBrush}"
+            BorderBrush="{DynamicResource PryRailBorderBrush}" BorderThickness="0,0,1,0"
+            PointerPressed="TitleBar_PointerPressed" ZIndex="30">
+      <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="0,14,0,14">
+        <!-- Top: User Avatar (Click for quick profile card) -->
+        <Button x:Name="UserProfileButton" Grid.Row="0" Width="44" Height="44" Padding="0" CornerRadius="22"
+                Background="Transparent" HorizontalAlignment="Center" Margin="0,0,0,16"
+                Click="UserProfile_Click" ToolTip.Tip="个人资料与状态">
+          <Grid Width="42" Height="42">
+            <Border x:Name="UserAvatarBorder" Width="40" Height="40" CornerRadius="20"
+                    Background="{DynamicResource PrySelectionBrush}" BorderBrush="{DynamicResource PryBorderBrush}"
+                    BorderThickness="1" ClipToBounds="True">
+              <Grid>
+                <TextBlock x:Name="UserAvatarFallback" Text="你" FontSize="15" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Image x:Name="UserAvatarImage" IsVisible="False" Stretch="UniformToFill"
+                       RenderOptions.BitmapInterpolationMode="MediumQuality"/>
+              </Grid>
+            </Border>
+            <Ellipse Width="11" Height="11" Fill="{DynamicResource PryOnlineBrush}"
+                     Stroke="{DynamicResource PryRailBrush}" StrokeThickness="2"
+                     HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+          </Grid>
+        </Button>
+
+        <!-- Primary IM Tabs: 消息 (Chat) & 角色 (Contacts) -->
+        <StackPanel Grid.Row="1" Spacing="8" HorizontalAlignment="Center">
+          <Grid Width="48" Height="44">
+            <Border x:Name="ChatsActivePill" Width="3.5" Height="22" CornerRadius="2"
+                    Background="{DynamicResource PryAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+            <Button x:Name="ChatsNavButton" Classes="rail-btn active" Click="ShowChats_Click"
+                    ToolTip.Tip="消息与陪伴（Ctrl+1）">
+              <PathIcon Width="20" Height="20"
+                        Data="M6.5 3A2.5 2.5 0 0 0 4 5.5v8A2.5 2.5 0 0 0 6 15.95v2.8a.75.75 0 0 0 1.22.58L10.35 16.8h7.15a2.5 2.5 0 0 0 2.5-2.5V5.5A2.5 2.5 0 0 0 17.5 3h-11Z"/>
+            </Button>
+            <Border x:Name="RailUnreadBadge" IsVisible="False" MinWidth="18" Height="18" CornerRadius="9"
+                    Padding="4,0" Background="{DynamicResource PryUnreadBadgeBrush}"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0" IsHitTestVisible="False">
+              <TextBlock x:Name="RailUnreadText" Text="0" FontSize="10" FontWeight="Bold"
+                         Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+          </Grid>
+
+          <Grid Width="48" Height="44">
+            <Border x:Name="CharactersActivePill" IsVisible="False" Width="3.5" Height="22" CornerRadius="2"
+                    Background="{DynamicResource PryAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+            <Button x:Name="CharactersNavButton" Classes="rail-btn" Click="ShowCharacters_Click"
+                    ToolTip.Tip="角色与好友（Ctrl+2）">
+              <PathIcon Width="20" Height="20"
+                        Data="M9 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7Zm0 1.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm7.5.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Zm-12 12.25C4.5 15.5 6.45 14 9 14s4.5 1.5 4.5 4.25v.75a.75.75 0 0 1-1.5 0v-.75c0-1.85-1.2-2.75-3-2.75s-3 .9-3 2.75v.75a.75.75 0 0 1-1.5 0v-.75Zm10.2-3.45c2.25.25 3.8 1.5 3.8 3.7v.5a.75.75 0 0 1-1.5 0v-.5c0-1.45-.9-2.15-2.45-2.22a.75.75 0 0 1 .15-1.48Z"/>
+            </Button>
+          </Grid>
         </StackPanel>
 
-        <Border x:Name="NavigationSurface" Grid.Column="1" VerticalAlignment="Center"
-                Background="{DynamicResource PryFloatingSurfaceBrush}" BorderBrush="{DynamicResource PryFloatingBorderBrush}"
-                BorderThickness="1" CornerRadius="21" Padding="4" BoxShadow="0 4 16 0 #16000000">
-          <StackPanel Orientation="Horizontal" Spacing="4">
-            <Button x:Name="ChatsNavButton" Classes="nav active" Content="陪伴" Click="ShowChats_Click" ToolTip.Tip="陪伴对话（Ctrl+1）"/>
-            <Button x:Name="CharactersNavButton" Classes="nav" Content="角色" Click="ShowCharacters_Click" ToolTip.Tip="角色资料（Ctrl+2）"/>
-            <Button x:Name="MemoriesNavButton" Classes="nav" Content="记忆" Click="ShowMemories_Click" ToolTip.Tip="长期记忆（Ctrl+3）"/>
-            <Button x:Name="SettingsNavButton" Classes="nav" Content="设置" Click="OpenSettings_Click" ToolTip.Tip="设置与外接 API（Ctrl+,）"/>
-          </StackPanel>
-        </Border>
+        <!-- Bottom: Quiet Secondary & Deep Backend Access (记忆 / 设置) -->
+        <StackPanel Grid.Row="3" Spacing="8" HorizontalAlignment="Center">
+          <Border Width="26" Height="1" Background="{DynamicResource PryRailBorderBrush}" Margin="0,0,0,4"/>
+          <Grid Width="48" Height="44">
+            <Border x:Name="MemoriesActivePill" IsVisible="False" Width="3.5" Height="22" CornerRadius="2"
+                    Background="{DynamicResource PryAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+            <Button x:Name="MemoriesNavButton" Classes="rail-btn" Click="ShowMemories_Click"
+                    ToolTip.Tip="长期记忆库（Ctrl+3）">
+              <PathIcon Width="19" Height="19"
+                        Data="M12 2.5c.46 0 .87.3 1.01.74l1.36 4.26 4.26 1.36a1.06 1.06 0 0 1 0 2.02l-4.26 1.36-1.36 4.26a1.06 1.06 0 0 1-2.02 0l-1.36-4.26-4.26-1.36a1.06 1.06 0 0 1 0-2.02l4.26-1.36 1.36-4.26c.14-.44.55-.74 1.01-.74Zm0 3.05-.79 2.48a1.5 1.5 0 0 1-.97.97l-2.48.79 2.48.79a1.5 1.5 0 0 1 .97.97l.79 2.48.79-2.48a1.5 1.5 0 0 1 .97-.97l2.48-.79-2.48-.79a1.5 1.5 0 0 1-.97-.97L12 5.55ZM18.5 15.5l.55 1.7 1.7.55-1.7.55-.55 1.7-.55-1.7-1.7-.55 1.7-.55.55-1.7Z"/>
+            </Button>
+          </Grid>
 
-        <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="6">
-          <Button x:Name="NewConversationButton" Classes="pill" Content="+ 新对话" Click="NewConversation_Click" VerticalAlignment="Center" ToolTip.Tip="发起新对话（Ctrl+N）"/>
-          <Border Width="1" Height="18" Background="{DynamicResource PryBorderBrush}" Margin="4,0"/>
-          <Button Classes="window-control" Content="—" Click="Minimize_Click" ToolTip.Tip="最小化"/>
-          <Button Classes="window-control" Content="□" Click="Maximize_Click" ToolTip.Tip="最大化或还原"/>
-          <Button Classes="window-control" Content="×" Click="Close_Click" ToolTip.Tip="收起到托盘"/>
+          <Grid Width="48" Height="44">
+            <Border x:Name="SettingsActivePill" IsVisible="False" Width="3.5" Height="22" CornerRadius="2"
+                    Background="{DynamicResource PryAccentBrush}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+            <Button x:Name="SettingsNavButton" Classes="rail-btn" Click="OpenSettings_Click"
+                    ToolTip.Tip="设置与后台管理（Ctrl+,）">
+              <PathIcon Width="19" Height="19"
+                        Data="M10.32 3.1a1.75 1.75 0 0 1 3.36 0l.26.95c.18.64.86.99 1.48.75l.92-.36a1.75 1.75 0 0 1 2.19 2.19l-.36.92c-.24.62.11 1.3.75 1.48l.95.26a1.75 1.75 0 0 1 0 3.36l-.95.26c-.64.18-.99.86-.75 1.48l.36.92a1.75 1.75 0 0 1-2.19 2.19l-.92-.36c-.62-.24-1.3.11-1.48.75l-.26.95a1.75 1.75 0 0 1-3.36 0l-.26-.95a1.15 1.15 0 0 0-1.48-.75l-.92.36a1.75 1.75 0 0 1-2.19-2.19l.36-.92c.24-.62-.11-1.3-.75-1.48l-.95-.26a1.75 1.75 0 0 1 0-3.36l.95-.26c.64-.18.99-.86.75-1.48l-.36-.92a1.75 1.75 0 0 1 2.19-2.19l.92.36c.62.24 1.3-.11 1.48-.75l.26-.95ZM12 8.75a3.25 3.25 0 1 0 0 6.5 3.25 3.25 0 0 0 0-6.5Zm0 1.5a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5Z"/>
+            </Button>
+          </Grid>
         </StackPanel>
       </Grid>
     </Border>
 
-    <!-- Main workspace canvas -->
-    <Grid x:Name="MainLayout" Grid.Row="1">
-      <!-- Immersive chat view -->
-      <Grid x:Name="ChatSurface" RowDefinitions="Auto,*,Auto" Background="Transparent">
-        <!-- Floating companion presence capsule -->
-        <Border x:Name="ChatHeaderSurface" Padding="0" Margin="24,8,24,6">
-          <Border HorizontalAlignment="Center" MaxWidth="460"
-                  Background="{DynamicResource PryFloatingSurfaceBrush}" BorderBrush="{DynamicResource PryFloatingBorderBrush}"
-                  BorderThickness="1" CornerRadius="28" Padding="10,8,14,8" BoxShadow="0 6 22 0 #18000000">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-              <Button x:Name="InteractionButton" Padding="0" CornerRadius="26" Background="Transparent" Click="Interaction_Click" ToolTip.Tip="点击角色互动；双击戳一戳">
-                <Border Padding="2" CornerRadius="26" BorderBrush="{DynamicResource PryAccentBrush}" BorderThickness="1.5">
-                  <Border x:Name="CharacterAvatar" Width="44" Height="44" CornerRadius="22"
-                          Background="{DynamicResource PrySelectionBrush}" ClipToBounds="True" VerticalAlignment="Center">
-                    <Grid>
-                      <TextBlock x:Name="CharacterAvatarFallback" Text="P" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                      <Image x:Name="CharacterAvatarImage" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality"/>
-                    </Grid>
-                  </Border>
-                </Border>
+    <!-- ================================================================ -->
+    <!-- COLUMN 1: QQ-Style Docked & Resizable Conversation List Sidebar  -->
+    <!-- ================================================================ -->
+    <Grid x:Name="ConversationColumnHost" Grid.Column="1" ZIndex="19">
+      <Border x:Name="ConversationSurface" Width="278" Background="{DynamicResource PrySidebarBrush}"
+              BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="0,0,1,0">
+        <Grid RowDefinitions="58,Auto,*">
+          <!-- Search + Quick New Conversation Bar -->
+          <Border Grid.Row="0" Padding="12,0" PointerPressed="TitleBar_PointerPressed">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+              <Border Background="{DynamicResource PryInputBgBrush}" CornerRadius="17" Height="34" Padding="10,0">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                  <PathIcon Width="14" Height="14" Foreground="{DynamicResource PryMutedBrush}" VerticalAlignment="Center"
+                            Data="M10.5 3.5a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm0 1.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Zm5.97 10.41 3.81 3.81a.75.75 0 1 1-1.06 1.06l-3.81-3.81 1.06-1.06Z"/>
+                  <TextBox x:Name="ConversationSearchBox" Grid.Column="1" Classes="borderless-input" Watermark="搜索对话…"
+                           MinHeight="28" Height="28" FontSize="13" Padding="2,4" VerticalContentAlignment="Center"
+                           TextChanged="ConversationSearch_TextChanged"/>
+                  <Button x:Name="ClearSearchButton" Grid.Column="2" IsVisible="False" Classes="icon-btn"
+                          Width="22" Height="22" MinHeight="22" CornerRadius="11" Click="ClearSearch_Click"
+                          ToolTip.Tip="清空搜索">
+                    <PathIcon Width="10" Height="10"
+                              Data="M6.22 6.22a.75.75 0 0 1 1.06 0L12 10.94l4.72-4.72a.75.75 0 1 1 1.06 1.06L13.06 12l4.72 4.72a.75.75 0 1 1-1.06 1.06L12 13.06l-4.72 4.72a.75.75 0 0 1-1.06-1.06L10.94 12 6.22 7.28a.75.75 0 0 1 0-1.06Z"/>
+                  </Button>
+                </Grid>
+              </Border>
+              <Button x:Name="NewConversationButton" Grid.Column="1" Width="34" Height="34" MinHeight="34"
+                      Padding="0" CornerRadius="17" Background="{DynamicResource PryInputBgBrush}"
+                      Click="NewConversation_Click" ToolTip.Tip="选择角色 / 开启新对话（Ctrl+N）">
+                <PathIcon Width="16" Height="16" Foreground="{DynamicResource PryTextBrush}"
+                          Data="M12 4.25a.75.75 0 0 1 .75.75v6.25H19a.75.75 0 0 1 0 1.5h-6.25V19a.75.75 0 0 1-1.5 0v-6.25H5a.75.75 0 0 1 0-1.5h6.25V5a.75.75 0 0 1 .75-.75Z"/>
               </Button>
-              <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" MinWidth="120">
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                  <TextBlock x:Name="CharacterNameText" Text="Pry" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                  <Ellipse x:Name="ConnectionDot" Width="8" Height="8" Fill="{DynamicResource PryAccentBrush}" VerticalAlignment="Center" ToolTip.Tip="连接状态"/>
-                </StackPanel>
-                <TextBlock x:Name="ConversationTitleText" Text="新的对话" FontSize="12" Foreground="{DynamicResource PryMutedBrush}" TextTrimming="CharacterEllipsis"/>
-              </StackPanel>
-              <Button Grid.Column="2" Content="换角色" Classes="nav" MinWidth="56" Height="30" Padding="10,0" FontSize="12" Click="NewConversation_Click" VerticalAlignment="Center" ToolTip.Tip="切换角色并开启对话"/>
             </Grid>
           </Border>
-        </Border>
 
-        <!-- Floating chat bubbles scroll canvas -->
-        <Grid Grid.Row="1" ClipToBounds="True">
-          <ScrollViewer x:Name="MessageScroll" Classes="pry-chat-scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel x:Name="MessagePanel" MaxWidth="780" Margin="32,16,32,20" Spacing="18" HorizontalAlignment="Stretch"/>
-          </ScrollViewer>
+          <!-- Filter Chips + Subtle Count -->
+          <Grid Grid.Row="1" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4" Margin="12,0,12,8">
+            <Button x:Name="FilterAllButton" Classes="chip active" Content="全部" Click="FilterAll_Click"/>
+            <Button x:Name="FilterUnreadButton" Grid.Column="1" Classes="chip" Content="未读" Click="FilterUnread_Click"/>
+            <TextBlock x:Name="ConversationCountText" Grid.Column="2" FontSize="11.5"
+                       Foreground="{DynamicResource PryMutedBrush}" HorizontalAlignment="Right"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+          </Grid>
 
-          <!-- Large companion presence hero card when conversation is empty -->
-          <Border x:Name="MessageEmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460"
-                  Background="{DynamicResource PryFloatingSurfaceBrush}" BorderBrush="{DynamicResource PryFloatingBorderBrush}"
-                  BorderThickness="1" CornerRadius="26" Padding="36,32" BoxShadow="0 12 32 0 #1A000000">
-            <StackPanel HorizontalAlignment="Center" Spacing="16">
-              <Button Padding="0" CornerRadius="48" Background="Transparent" HorizontalAlignment="Center" Click="Interaction_Click" ToolTip.Tip="点击互动，双击戳一戳">
-                <Border Padding="5" CornerRadius="48" Background="{DynamicResource PryAmbientGlowBrush}">
-                  <Border Width="84" Height="84" CornerRadius="42" Background="{DynamicResource PrySelectionBrush}" ClipToBounds="True">
-                    <Grid>
-                      <TextBlock x:Name="HeroAvatarFallback" Text="她" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                      <Image x:Name="HeroAvatarImage" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality"/>
-                    </Grid>
-                  </Border>
-                </Border>
-              </Button>
-              <TextBlock x:Name="HeroCharacterTitle" Text="此刻，留一点时间给自己。" FontSize="24" LineHeight="34" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center"/>
-              <TextBlock Text="无论是今天的小事，还是还没想好的心情，&#10;都可以从这里慢慢说起。" FontSize="14" LineHeight="24" TextAlignment="Center" Foreground="{DynamicResource PryMutedBrush}"/>
+          <!-- Conversation List -->
+          <Grid Grid.Row="2">
+            <ListBox x:Name="ConversationList" Background="Transparent" BorderThickness="0"
+                     Padding="0,0,0,8" SelectionChanged="ConversationList_SelectionChanged"/>
+            <StackPanel x:Name="ConversationEmptyState" IsVisible="False" Spacing="10" Margin="20,40"
+                        HorizontalAlignment="Center" VerticalAlignment="Top">
+              <TextBlock Text="暂时没有对话" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+              <TextBlock Text="点右上角 + 选择角色，随时开始聊天。" TextWrapping="Wrap" TextAlignment="Center"
+                         Foreground="{DynamicResource PryMutedBrush}" FontSize="12.5"/>
+              <Button Classes="primary" Content="+ 开始新对话" HorizontalAlignment="Center"
+                      CornerRadius="16" Click="NewConversation_Click"/>
             </StackPanel>
-          </Border>
+          </Grid>
+        </Grid>
+      </Border>
+      <!-- Sidebar Live Resize Splitter -->
+      <Border x:Name="SidebarResizeGrip" Width="5" HorizontalAlignment="Right" Background="Transparent"
+              Cursor="SizeWestEast" PointerPressed="SidebarResize_PointerPressed"
+              PointerMoved="SidebarResize_PointerMoved" PointerReleased="SidebarResize_PointerReleased"/>
+    </Grid>
 
-          <Button x:Name="NewMessagesButton" IsVisible="False" Classes="pill" Content="有新消息 · 回到底部" Click="NewMessages_Click" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="16"/>
+    <!-- ================================================================ -->
+    <!-- COLUMN 2: Main Chat Stage (Pure Companion Space)                 -->
+    <!-- ================================================================ -->
+    <Grid x:Name="MainLayout" Grid.Column="2" ClipToBounds="True">
+      <Grid x:Name="ChatSurface" RowDefinitions="58,*,Auto">
+        <!-- Wallpaper & Hardware-Light Ambient Backdrop -->
+        <Grid Grid.RowSpan="3" ClipToBounds="True" IsHitTestVisible="False">
+          <Border x:Name="AmbientCanvasBackdrop" Background="{DynamicResource PryCanvasBrush}"/>
+          <Border x:Name="AmbientGlowLayer" Opacity="0.9"/>
+          <Image x:Name="DefaultBrandBackground" IsVisible="False"/>
+          <Image x:Name="AppBackgroundImage" Stretch="UniformToFill" IsVisible="False"
+                 RenderOptions.BitmapInterpolationMode="LowQuality"/>
+          <Border x:Name="ChatBackdropVeil" Background="{DynamicResource PryCanvasBrush}" Opacity="0"/>
         </Grid>
 
-        <!-- Floating bottom composer capsule -->
-        <Border x:Name="ComposerSurface" Grid.Row="2" Margin="32,4,32,20" MaxWidth="780" HorizontalAlignment="Stretch"
-                Background="{DynamicResource PryComposerSurfaceBrush}" BorderBrush="{DynamicResource PryFloatingBorderBrush}"
-                BorderThickness="1" CornerRadius="22" Padding="18,12,16,12" BoxShadow="0 10 28 0 #1C000000">
-          <Grid RowDefinitions="Auto,Auto,Auto,Auto" ColumnDefinitions="*,Auto">
-            <Grid Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
-              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <TextBlock x:Name="ConversationStatusText" Text="等待连接" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource PryMutedBrush}" VerticalAlignment="Center"/>
-                <TextBlock x:Name="HeaderConnectionText" Text="· 正在连接" FontSize="12" Foreground="{DynamicResource PryMutedBrush}" VerticalAlignment="Center"/>
+        <!-- Integrated Frameless Chat Header (QQ NT style) -->
+        <Border x:Name="ChatHeaderSurface" Grid.Row="0" Background="{DynamicResource PryHeaderBrush}"
+                BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="0,0,0,1"
+                PointerPressed="TitleBar_PointerPressed" ZIndex="10">
+          <Grid ColumnDefinitions="*,Auto" Margin="14,0,10,0">
+            <!-- Left: Sidebar toggle + Character presence identity -->
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <Button x:Name="HistoryButton" Classes="icon-btn active" Click="ToggleSidebar_Click"
+                      ToolTip.Tip="展开或收起消息列表（Ctrl+B）">
+                <PathIcon Width="17" Height="17"
+                          Data="M4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5v-13A1.5 1.5 0 0 1 4.5 4Zm0 1.5v13H9v-13H4.5Zm6 0v13h9v-13h-9Z"/>
+              </Button>
+
+              <Button x:Name="InteractionButton" Padding="0" MinHeight="42" CornerRadius="21"
+                      Background="Transparent" Click="Interaction_Click"
+                      ToolTip.Tip="点击打开角色互动菜单">
+                <Grid Width="42" Height="42">
+                  <Border x:Name="CharacterAvatar" Width="40" Height="40" CornerRadius="20"
+                          Background="{DynamicResource PrySelectionBrush}"
+                          BorderBrush="{DynamicResource PryFloatingBorderBrush}" BorderThickness="1"
+                          ClipToBounds="True">
+                    <Grid>
+                      <TextBlock x:Name="CharacterAvatarFallback" Text="P" FontSize="15" FontWeight="SemiBold"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      <Image x:Name="CharacterAvatarImage" IsVisible="False" Stretch="UniformToFill"
+                             RenderOptions.BitmapInterpolationMode="MediumQuality"/>
+                    </Grid>
+                  </Border>
+                  <Ellipse x:Name="ConnectionDot" Width="10" Height="10"
+                           Fill="{DynamicResource PryOnlineBrush}"
+                           Stroke="{DynamicResource PryHeaderBrush}" StrokeThickness="2"
+                           HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                           ToolTip.Tip="服务连接状态"/>
+                </Grid>
+              </Button>
+
+              <StackPanel Spacing="1" VerticalAlignment="Center" MaxWidth="420">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <TextBlock x:Name="CharacterNameText" Text="Pry" FontSize="15.5" FontWeight="SemiBold"
+                             TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="HeaderConnectionText" Text="" FontSize="11.5"
+                             Foreground="{DynamicResource PryWarningBrush}" VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <TextBlock x:Name="ConversationTitleText" Text="新的对话" FontSize="12"
+                           Foreground="{DynamicResource PryMutedBrush}" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                <Button x:Name="TurnErrorButton" IsVisible="False" Height="28" Padding="12,0" FontSize="12" CornerRadius="14" Content="查看本次错误" Click="TurnError_Click"/>
-                <Button x:Name="CancelReplyButton" IsVisible="False" Height="28" Padding="12,0" FontSize="12" CornerRadius="14" Content="停止回复" Click="CancelReply_Click"/>
-              </StackPanel>
-            </Grid>
-            <TextBox x:Name="ComposerTextBox" Grid.Row="1" Grid.ColumnSpan="2" Watermark="把想说的话留在这里…"
-                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="46" MaxHeight="156" Padding="2,4"
-                     BorderThickness="0" Background="Transparent" FontSize="15"/>
-            <WrapPanel x:Name="AttachmentDraftPanel" Grid.Row="2" Grid.ColumnSpan="2" Margin="0,8,0,0" IsVisible="False"/>
-            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6" Margin="0,8,0,0" VerticalAlignment="Center">
-              <Button x:Name="AttachButton" Classes="icon-circle" Click="Attach_Click" ToolTip.Tip="添加图片或文档附件"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE723;" FontSize="17"/></Button>
-              <Button x:Name="StickerButton" Classes="icon-circle" Click="Sticker_Click" ToolTip.Tip="选择表情（Ctrl+E）"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE76E;" FontSize="17"/></Button>
-              <Button x:Name="VoiceButton" Classes="icon-circle" Click="VoiceButton_Click" ToolTip.Tip="语音输入"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE720;" FontSize="17"/></Button>
             </StackPanel>
-            <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="10" Margin="0,8,0,0" VerticalAlignment="Center">
-              <TextBlock x:Name="ShortcutHintText" Text="Enter 发送 · Shift+Enter 换行" FontSize="11" Foreground="{DynamicResource PryMutedBrush}" VerticalAlignment="Center"/>
-              <Button x:Name="SendButton" Classes="primary" Content="发送" MinWidth="78" Height="36" CornerRadius="18" Padding="18,0" Click="Send_Click"/>
+
+            <!-- Right: Optional Classic Mode Nav Shortcuts + Desktop Pet + Companion Drawer + Window Controls -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <StackPanel x:Name="ClassicNavShortcuts" IsVisible="False" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Button Classes="chip" Content="角色" Click="ShowCharacters_Click" ToolTip.Tip="角色与好友（Ctrl+2）"/>
+                <Button Classes="chip" Content="记忆" Click="ShowMemories_Click" ToolTip.Tip="长期记忆库（Ctrl+3）"/>
+                <Button Classes="chip" Content="设置" Click="OpenSettings_Click" ToolTip.Tip="设置与后台管理（Ctrl+,）"/>
+                <Border Width="1" Height="16" Background="{DynamicResource PryBorderBrush}" Margin="4,0"/>
+              </StackPanel>
+              <Button x:Name="DesktopPetToggleButton" Classes="icon-btn" Click="DesktopPetToggle_Click"
+                      ToolTip.Tip="显示 / 隐藏普莱桌面桌宠">
+                <PathIcon Width="18" Height="18"
+                          Data="M12 2.5 14.3 9.7 21.5 12 14.3 14.3 12 21.5 9.7 14.3 2.5 12 9.7 9.7 12 2.5Z"/>
+              </Button>
+              <Button x:Name="CompanionDrawerButton" Classes="icon-btn" Click="ToggleCompanionDrawer_Click"
+                      ToolTip.Tip="聊天信息与陪伴档案">
+                <PathIcon Width="18" Height="18"
+                          Data="M6 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/>
+              </Button>
+              <Border Width="1" Height="18" Background="{DynamicResource PryBorderBrush}" Margin="6,0"/>
+              <Button Classes="window-control" Click="Minimize_Click" ToolTip.Tip="最小化">
+                <PathIcon Width="12" Height="12" Data="M5 11.25h14a.75.75 0 0 1 0 1.5H5a.75.75 0 0 1 0-1.5Z"/>
+              </Button>
+              <Button Classes="window-control" Click="Maximize_Click" ToolTip.Tip="最大化或还原">
+                <PathIcon Width="12" Height="12" Data="M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4Zm0 1.5v13h13v-13h-13Z"/>
+              </Button>
+              <Button Classes="window-control window-close" Click="Close_Click" ToolTip.Tip="收起到系统托盘">
+                <PathIcon Width="12" Height="12" Data="M6.22 6.22a.75.75 0 0 1 1.06 0L12 10.94l4.72-4.72a.75.75 0 1 1 1.06 1.06L13.06 12l4.72 4.72a.75.75 0 1 1-1.06 1.06L12 13.06l-4.72 4.72a.75.75 0 0 1-1.06-1.06L10.94 12 6.22 7.28a.75.75 0 0 1 0-1.06Z"/>
+              </Button>
             </StackPanel>
           </Grid>
         </Border>
 
-        <Border x:Name="LoadingOverlay" Grid.RowSpan="3" Background="{DynamicResource PryCanvasBrush}" ZIndex="15">
-          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
-            <ProgressBar IsIndeterminate="True" Width="160" Height="3"/>
-            <TextBlock x:Name="LoadingText" Text="正在打开陪伴空间…" Foreground="{DynamicResource PryMutedBrush}" HorizontalAlignment="Center"/>
-          </StackPanel>
+        <!-- Chat Timeline + Optional Right-Side Companion Info Drawer -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ClipToBounds="True">
+          <!-- Timeline Area -->
+          <Grid Grid.Column="0" ClipToBounds="True">
+            <ScrollViewer x:Name="MessageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel x:Name="MessageListHost" Margin="20,16,20,18" Spacing="10" HorizontalAlignment="Stretch">
+                <Button x:Name="LoadOlderMessagesButton" IsVisible="False" Classes="pill" HorizontalAlignment="Center"
+                        Content="查看更早消息" Margin="0,0,0,4" Click="LoadOlderMessages_Click"/>
+                <StackPanel x:Name="MessagePanel" Spacing="10"/>
+
+                <!-- Live animated QQ-style typing/thinking indicator bubble -->
+                <Grid x:Name="TypingIndicatorRow" IsVisible="False" ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,4,0,2">
+                  <Border Width="38" Height="38" CornerRadius="19" Background="{DynamicResource PrySelectionBrush}"
+                          BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1" ClipToBounds="True"
+                          VerticalAlignment="Top">
+                    <Grid>
+                      <TextBlock x:Name="TypingAvatarFallback" Text="P" FontSize="13" FontWeight="SemiBold"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                      <Image x:Name="TypingAvatarImage" IsVisible="False" Stretch="UniformToFill"
+                             RenderOptions.BitmapInterpolationMode="MediumQuality"/>
+                    </Grid>
+                  </Border>
+                  <Border Grid.Column="1" HorizontalAlignment="Left"
+                          Background="{DynamicResource PryAssistantBubbleBrush}"
+                          BorderBrush="{DynamicResource PryAssistantBorderBrush}" BorderThickness="1"
+                          CornerRadius="4,16,16,16" Padding="14,10">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                      <ContentControl x:Name="TypingDotsHost"/>
+                      <TextBlock x:Name="TypingPhaseText" Text="正在思考…" FontSize="12.5"
+                                 Foreground="{DynamicResource PryMutedBrush}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Border>
+                </Grid>
+              </StackPanel>
+            </ScrollViewer>
+
+            <!-- Serene Empty Conversation Hero Card -->
+            <Border x:Name="MessageEmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440"
+                    Margin="24" Background="{DynamicResource PryFloatingSurfaceBrush}"
+                    BorderBrush="{DynamicResource PryFloatingBorderBrush}" BorderThickness="1"
+                    CornerRadius="24" Padding="32,28">
+              <StackPanel HorizontalAlignment="Center" Spacing="14">
+                <Button x:Name="HeroAvatarButton" Padding="0" CornerRadius="44" Background="Transparent" HorizontalAlignment="Center"
+                        Click="AvatarInteraction_Click" ToolTip.Tip="点击打开角色互动菜单">
+                  <Border x:Name="HeroAvatarRing" Padding="4" CornerRadius="44" Background="{DynamicResource PryAmbientGlowBrush}">
+                    <Border Width="76" Height="76" CornerRadius="38" Background="{DynamicResource PrySelectionBrush}" ClipToBounds="True">
+                      <Grid>
+                        <TextBlock x:Name="HeroAvatarFallback" Text="她" FontSize="30" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Image x:Name="HeroAvatarImage" IsVisible="False" Stretch="UniformToFill"
+                               RenderOptions.BitmapInterpolationMode="MediumQuality"/>
+                      </Grid>
+                    </Border>
+                  </Border>
+                </Button>
+                <TextBlock x:Name="HeroCharacterTitle" Text="此刻，留一点时间给自己。" FontSize="20"
+                           LineHeight="28" FontWeight="SemiBold" TextWrapping="Wrap" TextAlignment="Center"
+                           HorizontalAlignment="Center"/>
+                <TextBlock x:Name="HeroCharacterSubtitle"
+                           Text="无论是今天的小事，还是还没想好的心情，都可以从这里慢慢说起。"
+                           FontSize="13" LineHeight="20" TextWrapping="Wrap" TextAlignment="Center"
+                           Foreground="{DynamicResource PryMutedBrush}"/>
+                <WrapPanel HorizontalAlignment="Center" Margin="0,4,0,0">
+                  <Button Classes="starter-chip" Content="今天过得怎么样？" Margin="4" Click="StarterChip_Click"/>
+                  <Button Classes="starter-chip" Content="在忙什么呢？" Margin="4" Click="StarterChip_Click"/>
+                  <Button Classes="starter-chip" Content="想跟你聊会儿天" Margin="4" Click="StarterChip_Click"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+
+            <!-- Floating Jump-to-Latest Pill -->
+            <Button x:Name="NewMessagesButton" IsVisible="False" Classes="pill" Click="NewMessages_Click"
+                    HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Width="13" Height="13" Foreground="{DynamicResource PryAccentBrush}"
+                          Data="M12 4.25a.75.75 0 0 1 .75.75v11.19l3.72-3.72a.75.75 0 1 1 1.06 1.06l-5 5a.75.75 0 0 1-1.06 0l-5-5a.75.75 0 1 1 1.06-1.06l3.72 3.72V5a.75.75 0 0 1 .75-.75Z"/>
+                <TextBlock Text="有新消息 · 回到底部" FontSize="12.5" FontWeight="Medium"/>
+              </StackPanel>
+            </Button>
+          </Grid>
+
+          <!-- Right-Side Slide-In Companion Profile & Quick Room Drawer (Hidden by default) -->
+          <Border x:Name="CompanionDrawer" Grid.Column="1" IsVisible="False" Width="288"
+                  Background="{DynamicResource PryPanelBrush}"
+                  BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1,0,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel Margin="18,18,18,24" Spacing="16">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="陪伴档案" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <Button Grid.Column="1" Classes="icon-btn" Width="28" Height="28" MinHeight="28"
+                          Click="ToggleCompanionDrawer_Click" ToolTip.Tip="收起">
+                    <PathIcon Width="12" Height="12"
+                              Data="M6.22 6.22a.75.75 0 0 1 1.06 0L12 10.94l4.72-4.72a.75.75 0 1 1 1.06 1.06L13.06 12l4.72 4.72a.75.75 0 1 1-1.06 1.06L12 13.06l-4.72 4.72a.75.75 0 0 1-1.06-1.06L10.94 12 6.22 7.28a.75.75 0 0 1 0-1.06Z"/>
+                  </Button>
+                </Grid>
+
+                <!-- Character Identity Card -->
+                <Border Background="{DynamicResource PrySidebarBrush}" BorderBrush="{DynamicResource PryBorderBrush}"
+                        BorderThickness="1" CornerRadius="14" Padding="16">
+                  <StackPanel HorizontalAlignment="Center" Spacing="8">
+                    <Button x:Name="DrawerAvatarButton" Padding="0" CornerRadius="34" Background="Transparent"
+                            HorizontalAlignment="Center" Click="AvatarInteraction_Click"
+                            ToolTip.Tip="点击打开角色互动菜单">
+                      <Border x:Name="DrawerAvatarBorder" Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center"
+                              Background="{DynamicResource PrySelectionBrush}" ClipToBounds="True">
+                        <Grid>
+                          <TextBlock x:Name="DrawerAvatarFallback" Text="P" FontSize="24" FontWeight="SemiBold"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                          <Image x:Name="DrawerAvatarImage" IsVisible="False" Stretch="UniformToFill"
+                                 RenderOptions.BitmapInterpolationMode="MediumQuality"/>
+                        </Grid>
+                      </Border>
+                    </Button>
+                    <TextBlock x:Name="DrawerCharacterName" Text="Pry" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="DrawerCharacterCard" Text="" FontSize="12" Foreground="{DynamicResource PryMutedBrush}"
+                               HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                      <Button Classes="primary" Content="戳一戳" Height="30" MinHeight="30" Padding="14,0"
+                              CornerRadius="15" FontSize="12.5" Click="DrawerPoke_Click"/>
+                      <Button Content="换角色" Height="30" MinHeight="30" Padding="14,0"
+                              CornerRadius="15" FontSize="12.5" Click="NewConversation_Click"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+
+                <!-- Quick Interactions List (Populated dynamically) -->
+                <StackPanel x:Name="DrawerActionsSection" Spacing="6" IsVisible="False">
+                  <TextBlock Text="互动动作" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PryMutedBrush}" Margin="4,0"/>
+                  <WrapPanel x:Name="DrawerActionsWrap"/>
+                </StackPanel>
+
+                <!-- Room & Deep Features Shortcuts -->
+                <StackPanel Spacing="4">
+                  <TextBlock Text="本段陪伴与管理" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PryMutedBrush}" Margin="4,0,4,4"/>
+                  <Button Classes="drawer-item" Content="主动话题与静默时段" Click="DrawerOpenProactive_Click"/>
+                  <Button x:Name="DrawerFollowupsButton" Classes="drawer-item" Content="查看／取消本房间续聊计划" Click="DrawerOpenFollowups_Click"/>
+                  <Button Classes="drawer-item" Content="查看她的长期记忆" Click="ShowMemories_Click"/>
+                  <Button Classes="drawer-item" Content="编辑角色资料与设定" Click="ShowCharacters_Click"/>
+                  <Button Classes="drawer-item" Content="管理自定义表情包" Click="DrawerOpenStickers_Click"/>
+                </StackPanel>
+
+                <Border Height="1" Background="{DynamicResource PryBorderBrush}"/>
+
+                <StackPanel Spacing="4">
+                  <TextBlock Text="当前对话" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PryMutedBrush}" Margin="4,0,4,4"/>
+                  <Button x:Name="DrawerPinRoomButton" Classes="drawer-item" Content="置顶当前对话" Click="DrawerPinRoom_Click"/>
+                  <Button Classes="drawer-item danger" Content="删除当前对话" Click="DrawerDeleteRoom_Click"/>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+        </Grid>
+
+        <!-- Clean QQ-Style Bottom Composer Surface (Supports Edge-to-Edge & Floating Capsule Styles) -->
+        <Border x:Name="ComposerSurface" Grid.Row="2" Background="{DynamicResource PryComposerSurfaceBrush}"
+                BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="0,1,0,0" Padding="20,8,20,12">
+          <Grid x:Name="ComposerInnerGrid" RowDefinitions="Auto,Auto,Auto,Auto" HorizontalAlignment="Stretch">
+            <!-- Row 0: Compact Icon Toolbar + Optional Status / Stop / Error Actions -->
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,4">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <Button x:Name="StickerButton" Classes="icon-btn" Click="Sticker_Click" ToolTip.Tip="发送表情（Ctrl+E）">
+                  <PathIcon Width="18" Height="18"
+                            Data="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm0 1.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM9 9.25a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3Zm6 0a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3Zm-6.68 4.65a.75.75 0 0 1 1.04.22 3.25 3.25 0 0 0 5.28 0 .75.75 0 1 1 1.26.82 4.75 4.75 0 0 1-7.8 0 .75.75 0 0 1 .22-1.04Z"/>
+                </Button>
+                <Button x:Name="AttachButton" Classes="icon-btn" Click="Attach_Click" ToolTip.Tip="添加图片或文档附件">
+                  <PathIcon Width="18" Height="18"
+                            Data="M16.5 6.75v8.75a4.5 4.5 0 1 1-9 0V6a3 3 0 1 1 6 0v8.75a1.5 1.5 0 0 1-3 0V7.5a.75.75 0 0 1 1.5 0v7.25a.1.1 0 0 0 0 .03 1.5 1.5 0 0 0 0-.03V6a1.5 1.5 0 1 0-3 0v9.5a3 3 0 1 0 6 0V6.75a.75.75 0 0 1 1.5 0Z"/>
+                </Button>
+                <Button x:Name="VoiceButton" Classes="icon-btn" Click="VoiceButton_Click" ToolTip.Tip="语音输入">
+                  <PathIcon Width="18" Height="18"
+                            Data="M12 3a3.25 3.25 0 0 1 3.25 3.25v5.5a3.25 3.25 0 1 1-6.5 0v-5.5A3.25 3.25 0 0 1 12 3Zm0 1.5a1.75 1.75 0 0 0-1.75 1.75v5.5a1.75 1.75 0 1 0 3.5 0v-5.5A1.75 1.75 0 0 0 12 4.5Zm-6 7.25a.75.75 0 0 1 1.5 0 4.5 4.5 0 1 0 9 0 .75.75 0 0 1 1.5 0 6 6 0 0 1-5.25 5.95V20h2.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5h2.5v-2.3A6 6 0 0 1 6 11.75Z"/>
+                </Button>
+                <Button x:Name="ComposerDesktopPetButton" Classes="icon-btn" Click="DesktopPetToggle_Click" ToolTip.Tip="显示 / 隐藏普莱桌面桌宠">
+                  <PathIcon Width="18" Height="18"
+                            Data="M12 2.5 14.3 9.7 21.5 12 14.3 14.3 12 21.5 9.7 14.3 2.5 12 9.7 9.7 12 2.5Z"/>
+                </Button>
+              </StackPanel>
+
+              <TextBlock x:Name="ConversationStatusText" Grid.Column="1" Text="正在连接…" FontSize="11.5"
+                         IsVisible="False" MaxWidth="420"
+                         Foreground="{DynamicResource PryMutedBrush}" VerticalAlignment="Center"
+                         HorizontalAlignment="Right" Margin="10,0" TextTrimming="CharacterEllipsis"/>
+
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button x:Name="TurnErrorButton" IsVisible="False" Height="28" MinHeight="28" Padding="12,0"
+                        FontSize="12" CornerRadius="14" Classes="danger" Content="查看本次错误" Click="TurnError_Click"/>
+                <Button x:Name="CancelReplyButton" IsVisible="False" Height="28" MinHeight="28" Padding="12,0"
+                        FontSize="12" CornerRadius="14" Content="■ 停止回复" Click="CancelReply_Click"/>
+              </StackPanel>
+            </Grid>
+
+            <!-- Row 1: Staged Attachments -->
+            <WrapPanel x:Name="AttachmentDraftPanel" Grid.Row="1" Margin="0,4,0,4" IsVisible="False"/>
+
+            <!-- Row 2: Clean Multi-Line Message Input -->
+            <TextBox x:Name="ComposerTextBox" Grid.Row="2" Classes="borderless-input" Watermark="把想说的话留在这里…"
+                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" MaxHeight="156"
+                     Padding="4,6" FontSize="14.5"/>
+
+            <!-- Row 3: Shortcut Hint + Icon-Only Send Button -->
+            <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="4,4,0,0">
+              <TextBlock x:Name="ShortcutHintText" Text="Enter 发送 · Shift+Enter 换行" FontSize="11.5"
+                         Foreground="{DynamicResource PryMutedBrush}" VerticalAlignment="Center"/>
+              <Button x:Name="SendButton" Grid.Column="1" Classes="primary" Width="36" Height="36"
+                      MinWidth="36" MinHeight="36" CornerRadius="18" Padding="0" Click="Send_Click"
+                      ToolTip.Tip="发送消息" AutomationProperties.Name="发送">
+                <PathIcon Width="16" Height="16" Margin="1,0,0,0"
+                          Data="M3.4 4.1a.9.9 0 0 1 .98-.16l16.2 7.2a.9.9 0 0 1 0 1.65l-16.2 7.2a.9.9 0 0 1-1.24-1.06l1.73-5.93L11.5 12l-6.63-1-1.73-5.93a.9.9 0 0 1 .26-.97Z"/>
+              </Button>
+            </Grid>
+          </Grid>
         </Border>
       </Grid>
 
-      <!-- Click-outside backdrop when overlay history drawer is open -->
-      <Border x:Name="HistoryBackdrop" IsVisible="False" Background="#28000000" ZIndex="18" PointerPressed="HistoryBackdrop_PointerPressed"/>
+      <!-- Narrow-window backdrop when conversation list overlays chat -->
+      <Border x:Name="HistoryBackdrop" IsVisible="False" Background="{DynamicResource PryOverlayBackdropBrush}"
+              ZIndex="18" PointerPressed="HistoryBackdrop_PointerPressed"/>
+    </Grid>
 
-      <!-- Floating overlay history drawer (collapsed by default per A4) -->
-      <Border x:Name="ConversationSurface" IsVisible="False" Width="304" HorizontalAlignment="Left"
-              Margin="14,6,0,18" CornerRadius="20" ClipToBounds="True" ZIndex="19"
-              Background="{DynamicResource PryFloatingSurfaceBrush}" BorderBrush="{DynamicResource PryFloatingBorderBrush}"
-              BorderThickness="1" BoxShadow="0 14 38 0 #28000000">
-        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="16,18,16,14">
-          <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12">
-            <StackPanel Spacing="2">
-              <TextBlock Text="过往对话" FontSize="17" FontWeight="SemiBold"/>
-              <TextBlock x:Name="ConversationCountText" FontSize="12" Foreground="{DynamicResource PryMutedBrush}"/>
+    <!-- ================================================================ -->
+    <!-- Full Secondary Studio Workspace (Covers Col 1+2, keeps Rail!)    -->
+    <!-- ================================================================ -->
+    <Border x:Name="WorkspacePage" Grid.Column="1" Grid.ColumnSpan="2" IsVisible="False"
+            Background="{DynamicResource PryCanvasBrush}" ZIndex="25">
+      <Grid RowDefinitions="58,*">
+        <Border Background="{DynamicResource PryHeaderBrush}" BorderBrush="{DynamicResource PryBorderBrush}"
+                BorderThickness="0,0,0,1" Padding="20,0,10,0" PointerPressed="TitleBar_PointerPressed">
+          <Grid ColumnDefinitions="Auto,*,Auto">
+            <Button Classes="pill" Click="CloseWorkspacePage_Click" VerticalAlignment="Center"
+                    Margin="0,0,14,0" ToolTip.Tip="回到陪伴对话（Esc）">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Width="13" Height="13"
+                          Data="M15.53 5.47a.75.75 0 0 1 0 1.06L10.06 12l5.47 5.47a.75.75 0 1 1-1.06 1.06l-6-6a.75.75 0 0 1 0-1.06l6-6a.75.75 0 0 1 1.06 0Z"/>
+                <TextBlock Text="回到聊天" FontSize="12.5" FontWeight="Medium"/>
+              </StackPanel>
+            </Button>
+            <TextBlock x:Name="WorkspacePageTitle" Grid.Column="1" FontSize="17" FontWeight="SemiBold"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <Button Classes="window-control" Click="Minimize_Click" ToolTip.Tip="最小化">
+                <PathIcon Width="12" Height="12" Data="M5 11.25h14a.75.75 0 0 1 0 1.5H5a.75.75 0 0 1 0-1.5Z"/>
+              </Button>
+              <Button Classes="window-control" Click="Maximize_Click" ToolTip.Tip="最大化或还原">
+                <PathIcon Width="12" Height="12" Data="M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4Zm0 1.5v13h13v-13h-13Z"/>
+              </Button>
+              <Button Classes="window-control window-close" Click="Close_Click" ToolTip.Tip="收起到系统托盘">
+                <PathIcon Width="12" Height="12" Data="M6.22 6.22a.75.75 0 0 1 1.06 0L12 10.94l4.72-4.72a.75.75 0 1 1 1.06 1.06L13.06 12l4.72 4.72a.75.75 0 1 1-1.06 1.06L12 13.06l-4.72 4.72a.75.75 0 0 1-1.06-1.06L10.94 12 6.22 7.28a.75.75 0 0 1 0-1.06Z"/>
+              </Button>
             </StackPanel>
-            <Button Grid.Column="1" Classes="icon-circle" Content="×" Click="ToggleSidebar_Click" ToolTip.Tip="收起历史（Esc）"/>
           </Grid>
-          <TextBox x:Name="ConversationSearchBox" Grid.Row="1" Watermark="搜索对话标题（Ctrl+F）" Margin="0,0,0,12"
-                   TextChanged="ConversationSearch_TextChanged" Padding="12,8"/>
-          <Grid Grid.Row="2">
-            <ListBox x:Name="ConversationList" Background="Transparent" SelectionChanged="ConversationList_SelectionChanged"/>
-            <StackPanel x:Name="ConversationEmptyState" IsVisible="False" Spacing="12" Margin="8,28" VerticalAlignment="Top">
-              <TextBlock Text="这里还没有对话" FontWeight="SemiBold"/>
-              <TextBlock Text="开始一段新的交流，之后可以从这里继续。" TextWrapping="Wrap" Foreground="{DynamicResource PryMutedBrush}" FontSize="12"/>
-              <Button Classes="primary" Content="开始新对话" Click="NewConversation_Click"/>
-            </StackPanel>
-          </Grid>
-          <TextBlock Grid.Row="3" Text="右键会话可重命名、置顶或删除 · Esc 收起" FontSize="11" TextWrapping="Wrap"
-                     Foreground="{DynamicResource PryMutedBrush}" Margin="0,12,0,0"/>
-        </Grid>
-      </Border>
+        </Border>
+        <ContentControl x:Name="WorkspacePageContent" Grid.Row="1"/>
+      </Grid>
+    </Border>
 
-      <!-- Full-page switch workspace for 角色 / 记忆 / 设置 (top nav stays accessible!) -->
-      <Border x:Name="WorkspacePage" IsVisible="False" Background="{DynamicResource PryCanvasBrush}" ZIndex="22">
-        <Grid RowDefinitions="64,*">
-          <Border BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="0,0,0,1" Padding="32,0">
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock x:Name="WorkspacePageTitle" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
-              <Button Grid.Column="1" Content="回到对话" Classes="pill" Click="CloseWorkspacePage_Click" VerticalAlignment="Center" ToolTip.Tip="回到陪伴对话（Esc）"/>
-            </Grid>
-          </Border>
-          <ContentControl x:Name="WorkspacePageContent" Grid.Row="1"/>
+    <!-- ================================================================ -->
+    <!-- Startup Loading Overlay                                          -->
+    <!-- ================================================================ -->
+    <Border x:Name="LoadingOverlay" Grid.ColumnSpan="3" Background="{DynamicResource PryCanvasBrush}" ZIndex="35">
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
+        <Border Width="64" Height="64" CornerRadius="18" Background="{DynamicResource PryCardBrush}"
+                BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1" Padding="12"
+                HorizontalAlignment="Center" BoxShadow="0 8 24 0 #1A000000">
+          <Image Source="/Assets/P_logo_2048.png" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+        </Border>
+        <ProgressBar IsIndeterminate="True" Width="150" Height="3"/>
+        <TextBlock x:Name="LoadingText" Text="正在打开陪伴空间…" FontSize="13.5"
+                   Foreground="{DynamicResource PryMutedBrush}" HorizontalAlignment="Center"/>
+      </StackPanel>
+    </Border>
+
+    <!-- ================================================================ -->
+    <!-- Modal Notice Overlay (Does not kick user out of chat!)           -->
+    <!-- ================================================================ -->
+    <Grid x:Name="NoticeOverlay" Grid.ColumnSpan="3" IsVisible="False" ZIndex="42">
+      <Border Background="{DynamicResource PryOverlayBackdropBrush}" PointerPressed="NoticeBackdrop_PointerPressed"/>
+      <Border x:Name="NoticeCard" HorizontalAlignment="Center" VerticalAlignment="Center"
+              Width="480" MaxWidth="540" MaxHeight="520" Margin="24"
+              Background="{DynamicResource PryPopupBrush}" BorderBrush="{DynamicResource PryFloatingBorderBrush}"
+              BorderThickness="1" CornerRadius="18" Padding="24" BoxShadow="0 18 48 0 #40000000">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="14">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+            <Border Width="32" Height="32" CornerRadius="10" Background="{DynamicResource PryBadgeSurfaceBrush}">
+              <PathIcon Width="16" Height="16" Foreground="{DynamicResource PryAccentBrush}"
+                        Data="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm0 1.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Zm0 6a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5A.75.75 0 0 1 12 10.5Zm0-3a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/>
+            </Border>
+            <TextBlock x:Name="NoticeTitleText" Grid.Column="1" FontSize="17" FontWeight="SemiBold"
+                       VerticalAlignment="Center" TextWrapping="Wrap"/>
+            <Button Grid.Column="2" Classes="icon-btn" Width="28" Height="28" MinHeight="28" Click="CloseNotice_Click">
+              <PathIcon Width="11" Height="11"
+                        Data="M6.22 6.22a.75.75 0 0 1 1.06 0L12 10.94l4.72-4.72a.75.75 0 1 1 1.06 1.06L13.06 12l4.72 4.72a.75.75 0 1 1-1.06 1.06L12 13.06l-4.72 4.72a.75.75 0 0 1-1.06-1.06L10.94 12 6.22 7.28a.75.75 0 0 1 0-1.06Z"/>
+            </Button>
+          </Grid>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <ContentControl x:Name="NoticeBodyHost"/>
+          </ScrollViewer>
+          <Button Grid.Row="2" Classes="primary" Content="知道了" HorizontalAlignment="Right"
+                  CornerRadius="16" Padding="20,7" Click="CloseNotice_Click"/>
         </Grid>
       </Border>
     </Grid>
 
-    <!-- 8-edge borderless window resize grips -->
-    <Border Grid.RowSpan="2" Width="6" HorizontalAlignment="Left" Background="Transparent" Cursor="SizeWestEast" PointerPressed="ResizeLeft_PointerPressed" ZIndex="100"/>
-    <Border Grid.RowSpan="2" Width="6" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWestEast" PointerPressed="ResizeRight_PointerPressed" ZIndex="100"/>
-    <Border Grid.RowSpan="2" Height="6" VerticalAlignment="Top" Background="Transparent" Cursor="SizeNorthSouth" PointerPressed="ResizeTop_PointerPressed" ZIndex="100"/>
-    <Border Grid.RowSpan="2" Height="6" VerticalAlignment="Bottom" Background="Transparent" Cursor="SizeNorthSouth" PointerPressed="ResizeBottom_PointerPressed" ZIndex="100"/>
-    <Border Grid.RowSpan="2" Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Top" Background="Transparent" Cursor="TopLeftCorner" PointerPressed="ResizeTopLeft_PointerPressed" ZIndex="101"/>
-    <Border Grid.RowSpan="2" Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" Cursor="TopRightCorner" PointerPressed="ResizeTopRight_PointerPressed" ZIndex="101"/>
-    <Border Grid.RowSpan="2" Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="Transparent" Cursor="BottomLeftCorner" PointerPressed="ResizeBottomLeft_PointerPressed" ZIndex="101"/>
-    <Border Grid.RowSpan="2" Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="Transparent" Cursor="BottomRightCorner" PointerPressed="ResizeBottomRight_PointerPressed" ZIndex="101"/>
+    <!-- ================================================================ -->
+    <!-- Full-Size Image Lightbox Overlay                                 -->
+    <!-- ================================================================ -->
+    <Grid x:Name="ImageLightbox" Grid.ColumnSpan="3" IsVisible="False" ZIndex="48">
+      <Border Background="#CC07090F" PointerPressed="CloseLightbox_PointerPressed"/>
+      <Border HorizontalAlignment="Center" VerticalAlignment="Center" Margin="44"
+              CornerRadius="14" ClipToBounds="True" BoxShadow="0 20 56 0 #70000000">
+        <Image x:Name="LightboxImage" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+      </Border>
+      <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="20"
+              Width="38" Height="38" CornerRadius="19" Background="#801A1F2B" Foreground="#FFFFFF"
+              Click="CloseLightbox_Click" ToolTip.Tip="关闭预览（Esc）">
+        <PathIcon Width="14" Height="14" Foreground="#FFFFFF"
+                  Data="M6.22 6.22a.75.75 0 0 1 1.06 0L12 10.94l4.72-4.72a.75.75 0 1 1 1.06 1.06L13.06 12l4.72 4.72a.75.75 0 1 1-1.06 1.06L12 13.06l-4.72 4.72a.75.75 0 0 1-1.06-1.06L10.94 12 6.22 7.28a.75.75 0 0 1 0-1.06Z"/>
+      </Button>
+    </Grid>
+
+    <!-- 8-Edge Frameless Window Resize Grips -->
+    <Border Grid.ColumnSpan="3" Width="5" HorizontalAlignment="Left" Background="Transparent" Cursor="SizeWestEast" PointerPressed="ResizeLeft_PointerPressed" ZIndex="100"/>
+    <Border Grid.ColumnSpan="3" Width="5" HorizontalAlignment="Right" Background="Transparent" Cursor="SizeWestEast" PointerPressed="ResizeRight_PointerPressed" ZIndex="100"/>
+    <Border Grid.ColumnSpan="3" Height="5" VerticalAlignment="Top" Background="Transparent" Cursor="SizeNorthSouth" PointerPressed="ResizeTop_PointerPressed" ZIndex="100"/>
+    <Border Grid.ColumnSpan="3" Height="5" VerticalAlignment="Bottom" Background="Transparent" Cursor="SizeNorthSouth" PointerPressed="ResizeBottom_PointerPressed" ZIndex="100"/>
+    <Border Grid.ColumnSpan="3" Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Top" Background="Transparent" Cursor="TopLeftCorner" PointerPressed="ResizeTopLeft_PointerPressed" ZIndex="101"/>
+    <Border Grid.ColumnSpan="3" Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Top" Background="Transparent" Cursor="TopRightCorner" PointerPressed="ResizeTopRight_PointerPressed" ZIndex="101"/>
+    <Border Grid.ColumnSpan="3" Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="Transparent" Cursor="BottomLeftCorner" PointerPressed="ResizeBottomLeft_PointerPressed" ZIndex="101"/>
+    <Border Grid.ColumnSpan="3" Width="10" Height="10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="Transparent" Cursor="BottomRightCorner" PointerPressed="ResizeBottomRight_PointerPressed" ZIndex="101"/>
   </Grid>
 </Window>

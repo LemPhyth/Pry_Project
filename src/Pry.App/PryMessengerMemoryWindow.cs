@@ -21,18 +21,19 @@ internal sealed class PryMessengerMemoryWindow : UserControl
     // 列表数据源换成作用域感知的 details 读口，孤立的行才可能在管理面被看见（legacy 列表 SQL 带 status='active'）。
     private readonly ListBox _inUse = new() { Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
     private readonly ListBox _orphaned = new() { Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
-    private readonly TextBox _search = new() { Watermark = "搜索记忆" };
+    private readonly TextBox _search = new() { Watermark = "搜索记忆关键词…", FontSize = 13 };
     private readonly TextBox _kind = new() { Watermark = "类型，例如 fact" };
-    private readonly TextBox _summary = new() { Watermark = "记忆内容", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110 };
+    private readonly TextBox _summary = new() { Watermark = "记忆内容", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120 };
     private readonly TextBox _tags = new() { Watermark = "标签，用逗号分隔" };
     private readonly Slider _importance = new() { Minimum = 0, Maximum = 1, TickFrequency = 0.1, Value = 0.5 };
-    private readonly TextBlock _status = new() { Foreground = Pry.App.Services.PryVisualTheme.Get("Muted") };
+    private readonly TextBlock _importanceReadout = new() { FontSize = 12, Foreground = PryVisualTheme.Get("Muted") };
+    private readonly TextBlock _status = new() { Foreground = PryVisualTheme.Get("Muted"), FontSize = 12.5 };
     private readonly Button _keep;
     private readonly Button _save;
     private MemoryRecord? _selected;
     private MemoryDetailsResponse? _selectedOrphan;
     private readonly bool _narrator;
-    private readonly TextBlock _provenance = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _provenance = new() { Text = "从左侧选择一条记忆查看详情与来源，或点击「+ 新建」手动录入。", TextWrapping = TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19, Foreground = PryVisualTheme.Get("Muted") };
     private readonly Button _next = new() { Content = "下一页（40 条）", IsEnabled = false };
     private long? _cursor;
     private int _loadVersion;
@@ -41,17 +42,42 @@ internal sealed class PryMessengerMemoryWindow : UserControl
     public PryMessengerMemoryWindow(PryBackendClient api, CharacterSummaryResponse character, bool narrator)
     {
         _narrator = narrator;
-        _api = api; _character = character; Background = Pry.App.Services.PryVisualTheme.Get("Canvas");
-        var add = Button("新建", NewRecord); _save = Button("保存", SaveAsync, true); var remove = Button("删除", DeleteAsync);
-        _keep = Button("确认保留", KeepAsync, true);
+        _api = api; _character = character; Background = PryVisualTheme.Get("Canvas");
+        var add = Button("+ 新建", NewRecord, primary: true); add.CornerRadius = new CornerRadius(15);
+        _save = Button("保存记忆", SaveAsync, true); _save.CornerRadius = new CornerRadius(15);
+        var remove = Button("删除", DeleteAsync);
+        _keep = Button("确认保留", KeepAsync, true); _keep.CornerRadius = new CornerRadius(15);
         _search.TextChanged += async (_, _) => await ReloadAsync(_search.Text);
         _inUse.SelectionChanged += (_, _) => SelectInUse(_inUse.SelectedItem as ListBoxItem);
         _orphaned.SelectionChanged += (_, _) => SelectOrphan(_orphaned.SelectedItem as ListBoxItem);
-        var fields = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 800, Children =
+        _importance.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) _importanceReadout.Text = $"{_importance.Value:0.0}"; };
+        _importanceReadout.Text = $"{_importance.Value:0.0}";
+
+        var importanceHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        importanceHeader.Children.Add(new TextBlock { Text = "重要程度", FontSize = 12.5, FontWeight = FontWeight.Medium, Foreground = PryVisualTheme.Get("Muted") });
+        Grid.SetColumn(_importanceReadout, 1);
+        importanceHeader.Children.Add(_importanceReadout);
+
+        var fields = new StackPanel
         {
-            PryUi.Heading("记忆详情"), _provenance, PryUi.Field("类型", _kind),
-            PryUi.Field("内容", _summary), PryUi.Field("标签", _tags), PryUi.Field("重要程度", _importance)
-        }};
+            Spacing = 14, Margin = new Thickness(24, 20, 24, 28), MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Stretch,
+            Children =
+            {
+                PryUi.Section(new StackPanel
+                {
+                    Spacing = 14,
+                    Children =
+                    {
+                        PryUi.Heading("记忆详情"),
+                        PryUi.InsetCard(_provenance),
+                        PryUi.Field("类型", _kind),
+                        PryUi.Field("内容", _summary),
+                        PryUi.Field("标签", _tags),
+                        new StackPanel { Spacing = 4, Children = { importanceHeader, _importance } }
+                    }
+                })
+            }
+        };
         remove.Classes.Add("danger");
         _status.TextWrapping = TextWrapping.Wrap;
         var actions = PryUi.Actions(_keep, remove, _save); actions.HorizontalAlignment = HorizontalAlignment.Right;
@@ -61,20 +87,24 @@ internal sealed class PryMessengerMemoryWindow : UserControl
 
         var column = new Grid
         {
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,2*,Auto,*"), Margin = new Thickness(24), RowSpacing = 8
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,2*,Auto,*"), Margin = new Thickness(16), RowSpacing = 8
         };
         var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { PryUi.Heading("长期记忆"), add } };
         Grid.SetColumn(add, 1);
         column.Children.Add(heading); column.Children.Add(_search);
-        column.Children.Add(SectionLabel(InUseLabel)); column.Children.Add(_inUse);
-        column.Children.Add(SectionLabel(OrphanedLabel)); column.Children.Add(_orphaned);
+        column.Children.Add(SectionLabel(InUseLabel, warning: false)); column.Children.Add(_inUse);
+        column.Children.Add(SectionLabel(OrphanedLabel, warning: true)); column.Children.Add(_orphaned);
         for (var i = 0; i < column.Children.Count; i++) Grid.SetRow(column.Children[i], i);
 
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("280,*"), Children =
+        var sidebarHost = new Border
         {
-            column, new Border { BorderBrush = Pry.App.Services.PryVisualTheme.Get("Border"), BorderThickness = new Thickness(1,0,0,0), Child = detail }
-        } };
-        Grid.SetColumn(root.Children[1], 1);
+            Background = PryVisualTheme.Get("Sidebar"),
+            BorderBrush = PryVisualTheme.Get("Border"),
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = column
+        };
+        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("316,*"), Children = { sidebarHost, detail } };
+        Grid.SetColumn(detail, 1);
         if (narrator)
         {
             var semantic = Button("语义搜索（可能使用远端向量）", SemanticSearchAsync);
@@ -82,30 +112,42 @@ internal sealed class PryMessengerMemoryWindow : UserControl
             _next.Click += async (_, _) => await ReloadPageAsync(_search.Text, _cursor ?? 0);
             column.RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,2*,Auto,*");
             column.Children.Insert(2, PryUi.Hint("用户事实 · 关键词浏览只读数据库，每页最多 40 条"));
-            column.Children.Insert(3, new WrapPanel { Children = { first, _next, semantic } });
+            column.Children.Insert(3, PryUi.Actions(first, _next, semantic));
             for (var i = 0; i < column.Children.Count; i++) Grid.SetRow(column.Children[i], i);
-            Content = new TabControl { ItemsSource = new[] { new TabItem { Header = "用户事实", Content = root },
-                new TabItem { Header = "角色资料与约定", Content = new NarrativeCognitionPanel(api, character.Id) } } };
+            Content = new TabControl
+            {
+                Padding = new Thickness(0),
+                ItemsSource = new[]
+                {
+                    new TabItem { Header = "用户事实", Content = root },
+                    new TabItem { Header = "角色资料与约定", Content = new NarrativeCognitionPanel(api, character.Id) }
+                }
+            };
         }
         else Content = root;
         SetEditable(false);
         AttachedToVisualTree += async (_, _) => await ReloadAsync();
     }
 
-    private static Button Button(string text, Action action) { var b = new Button { Content = text }; b.Click += (_, _) => action(); return b; }
+    private static Button Button(string text, Action action, bool primary = false) { var b = new Button { Content = text }; if (primary) b.Classes.Add("primary"); b.Click += (_, _) => action(); return b; }
     private static Button Button(string text, Func<Task> action, bool primary = false) { var b = new Button { Content = text }; if (primary) b.Classes.Add("primary"); b.Click += async (_, _) => await action(); return b; }
-    private static TextBlock SectionLabel(string text) =>
-        new() { Text = text, FontWeight = FontWeight.SemiBold, FontSize = 13, Foreground = Pry.App.Services.PryVisualTheme.Get("Muted") };
+    private static Control SectionLabel(string text, bool warning) => new StackPanel
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 6,
+        Margin = new Thickness(2, 6, 0, 2),
+        Children = { PryUi.PillBadge(text, highlight: !warning, warning: warning) }
+    };
 
     private static ListBoxItem Item(MemoryRecord record) => Row(record.Summary, $"{record.Kind} · 重要度 {record.Importance:0.0}", record);
     private static ListBoxItem OrphanItem(MemoryDetailsResponse detail) => Row(detail.Content, $"{detail.Kind} · {OrphanedLabel}", detail);
     private static ListBoxItem Row(string title, string subtitle, object tag) => new()
     {
-        Tag = tag, Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 4),
+        Tag = tag, Padding = new Thickness(11, 9), Margin = new Thickness(0, 2),
         Content = new StackPanel { Spacing = 3, Children =
         {
-            new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis },
-            new TextBlock { Text = subtitle, FontSize = 13, Foreground = Pry.App.Services.PryVisualTheme.Get("Muted") }
+            new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.Medium, TextTrimming = TextTrimming.CharacterEllipsis },
+            new TextBlock { Text = subtitle, FontSize = 11.5, Foreground = PryVisualTheme.Get("Muted"), TextTrimming = TextTrimming.CharacterEllipsis }
         } }
     };
 
@@ -247,7 +289,7 @@ internal sealed class PryMessengerMemoryWindow : UserControl
             new MessengerDialogAction(ConfirmDeleteId, "永久删除", Destructive: true)
         };
         var result = await PryMessengerConfirmDialog.ShowAsync(owner, "删除长期记忆", "确定永久删除这条记忆吗？",
-            "删掉之后她不会再重新学到这句话，除非你亲手再录入一次。此操作不可撤销。", actions, "#6C63FF");
+            "删掉之后她不会再重新学到这句话，除非你亲手再录入一次。此操作不可撤销。", actions, "#5B8CFF");
         if (result != ConfirmDeleteId) return;
         try { await _api.DeleteMemoryAsync(target, _character.Id); NewRecord(); await ReloadAsync(_search.Text); _status.Text = "已删除"; }
         catch (Exception ex) { _status.Text = $"删除失败：{ex.Message}"; }

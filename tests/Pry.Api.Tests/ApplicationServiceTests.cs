@@ -439,6 +439,22 @@ public sealed class ApplicationServiceTests
             new UpdateClientPreferencesRequest(null, null, null, null, null, null,
                 cardTheme with { MainWindowLayoutMode = "unsupported" }), TestContext.Current.CancellationToken));
         Assert.Equal(MainWindowLayoutModes.Card, service.GetPreferences().Theme.MainWindowLayoutMode);
+        Assert.Equal(ChatComposerStyles.Edge, service.GetPreferences().Theme.ChatComposerStyle);
+        Assert.False(service.GetPreferences().Theme.ShowComposerStatusHint);
+
+        var capsuleTheme = service.GetPreferences().Theme with
+        {
+            ChatComposerStyle = ChatComposerStyles.Capsule,
+            ShowComposerStatusHint = true
+        };
+        preferences = await service.UpdatePreferencesAsync(new UpdateClientPreferencesRequest(null, null, null,
+            null, null, null, capsuleTheme), TestContext.Current.CancellationToken);
+        Assert.Equal(ChatComposerStyles.Capsule, preferences.Theme.ChatComposerStyle);
+        Assert.True(preferences.Theme.ShowComposerStatusHint);
+        await Assert.ThrowsAsync<ApiValidationException>(() => service.UpdatePreferencesAsync(
+            new UpdateClientPreferencesRequest(null, null, null, null, null, null,
+                capsuleTheme with { ChatComposerStyle = "floating-invalid" }), TestContext.Current.CancellationToken));
+        Assert.Equal(ChatComposerStyles.Capsule, service.GetPreferences().Theme.ChatComposerStyle);
         var models = service.GetModels();
         var text = Assert.Single(models, x => x.SelectedForText);
         var vision = models.First(x => x.Capabilities.Vision);

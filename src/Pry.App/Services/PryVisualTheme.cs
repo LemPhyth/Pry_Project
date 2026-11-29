@@ -5,7 +5,7 @@ using Pry.Core.Models;
 
 namespace Pry.App.Services;
 
-/// <summary>Shared desktop palette. Mutable brushes also update programmatically built pages.</summary>
+/// <summary>Shared desktop palette. Mutable brushes update XAML DynamicResources and programmatically built pages live.</summary>
 public static class PryVisualTheme
 {
     private static readonly Dictionary<string, SolidColorBrush> Brushes = new();
@@ -13,7 +13,7 @@ public static class PryVisualTheme
     public static SolidColorBrush Get(string name)
     {
         if (!Brushes.TryGetValue(name, out var brush))
-            Brushes[name] = brush = new SolidColorBrush(Color.Parse("#F2EDF7"));
+            Brushes[name] = brush = new SolidColorBrush(Color.Parse("#F2F4F8"));
         return brush;
     }
 
@@ -50,38 +50,62 @@ public static class PryVisualTheme
             if (app is not null) app.Resources["Pry" + name + "Brush"] = Get(name);
         }
         void Pair(string name, string day, string night) => Set(name, Color.Parse(light ? day : night));
-        Pair("Canvas", "#F6F3FA", "#13101B");
-        Pair("Panel", "#EFEBF5", "#1C1726");
-        Pair("Card", "#FFFFFF", "#252033");
-        Pair("Popup", "#FFFFFF", "#252033");
-        Pair("Text", "#262030", "#F3EFFA");
-        Pair("Muted", "#6A607A", "#B7ACC9");
-        Pair("Border", "#E2DAE9", "#3B314E");
-        Pair("ControlBorder", "#C7BDD4", "#54476B");
-        Pair("Button", "#ECE6F4", "#2E273D");
-        Pair("ButtonHover", "#E2D9EC", "#3C3350");
-        Pair("ButtonPressed", "#D5C9E3", "#493E61");
-        Pair("Error", "#B4344B", "#FF9EB0");
-        Pair("Warning", "#8A5E08", "#F0C96E");
-        Pair("AssistantBubble", "#FFFFFF", "#262034");
-        Pair("AssistantBorder", "#E7E0F0", "#3D3352");
-        Pair("FloatingSurface", "#EBFFFFFF", "#E61E192B");
-        Pair("FloatingBorder", "#DDD4E8", "#423757");
-        Pair("ComposerSurface", "#F8FFFFFF", "#F0241F32");
-        var accent = Color.TryParse(theme.AccentColor, out var custom) ? custom : Color.Parse(light ? "#7C4DA8" : "#C5A0E6");
+
+        // Clean modern QQ NT / desktop IM neutral hierarchy
+        Pair("Rail", "#EAEEF5", "#11141C");
+        Pair("RailBorder", "#DCE2EC", "#1F2534");
+        Pair("Sidebar", "#F6F8FB", "#161A24");
+        Pair("Canvas", "#F2F4F8", "#1A1F2B");
+        Pair("Header", "#F2FFFFFF", "#EB181D28");
+        Pair("Panel", "#FFFFFF", "#1E2433");
+        Pair("Card", "#FFFFFF", "#23293A");
+        Pair("Popup", "#FFFFFF", "#252C3E");
+        Pair("InputBg", "#ECEFF5", "#202636");
+        Pair("Text", "#1C212D", "#F1F5FA");
+        Pair("Muted", "#647084", "#98A4B8");
+        Pair("Border", "#E2E7F0", "#2C3448");
+        Pair("ControlBorder", "#CFD6E4", "#3B455E");
+        Pair("Button", "#EDF0F6", "#272F42");
+        Pair("ButtonHover", "#E2E7F1", "#323C54");
+        Pair("ButtonPressed", "#D5DCE9", "#3D4966");
+        Pair("HoverRow", "#E9EEF7", "#212738");
+        Pair("Error", "#D63447", "#FF8FA3");
+        Pair("Warning", "#A36B00", "#F4C96B");
+        Pair("Online", "#22C55E", "#34D399");
+        Pair("UnreadBadge", "#F04848", "#F25555");
+        Pair("DangerHover", "#E81123", "#E81123");
+        Pair("OverlayBackdrop", "#520B101B", "#7807090F");
+
+        // Chat bubbles & translucent surfaces
+        Pair("AssistantBubble", "#FFFFFF", "#252C3D");
+        Pair("AssistantBorder", "#E5E9F2", "#333C52");
+        Pair("FloatingSurface", "#F2FFFFFF", "#EB1F2534");
+        Pair("FloatingBorder", "#DDE3EE", "#343E56");
+        Pair("ComposerSurface", "#F7FFFFFF", "#F0181D29");
+
+        var accent = Color.TryParse(theme.AccentColor, out var custom) ? custom : Color.Parse(light ? "#2563EB" : "#3B6CE8");
         accent = Color.FromRgb(accent.R, accent.G, accent.B);
         Set("Accent", accent);
-        Set("AccentText", ReadableText(accent));
-        var contrastDirection = ReadableText(accent) == Colors.Black ? Colors.White : Colors.Black;
+        var accentText = ReadableText(accent);
+        Set("AccentText", accentText);
+        var contrastDirection = accentText == Colors.Black ? Colors.White : Colors.Black;
         Set("AccentHover", Blend(accent, contrastDirection, .9));
         Set("AccentPressed", Blend(accent, contrastDirection, .8));
-        Set("Selection", Blend(accent, Get("Panel").Color, light ? .15 : .24));
-        Set("UserBubble", Blend(accent, Get("Card").Color, light ? .16 : .28));
-        Set("UserBorder", Blend(accent, Get("Border").Color, light ? .32 : .42));
-        Set("AmbientGlow", Color.FromArgb((byte)(light ? 44 : 64), accent.R, accent.G, accent.B));
-        Set("BadgeSurface", Blend(accent, Get("Card").Color, light ? .14 : .26));
-        Set("BadgeText", light ? Blend(accent, Color.Parse("#1F162B"), .72) : Blend(accent, Colors.White, .45));
-        Set("Focus", Color.Parse(light ? "#7C4DA8" : "#D4B6EE"));
+        Set("Selection", Blend(accent, Get("Sidebar").Color, light ? .14 : .24));
+        Set("SelectedRow", Blend(accent, Get("Sidebar").Color, light ? .13 : .22));
+
+        // QQ-style user bubble: vibrant deep accent fill with guaranteed high-contrast foreground
+        var userBubble = light
+            ? (ReadableText(accent) == Colors.White ? accent : Blend(accent, Color.Parse("#1E293B"), .72))
+            : Blend(accent, Color.Parse("#111728"), .74);
+        Set("UserBubble", userBubble);
+        Set("UserBubbleText", ReadableText(userBubble));
+        Set("UserBorder", Blend(userBubble, Get("Border").Color, light ? .65 : .55));
+
+        Set("AmbientGlow", Color.FromArgb((byte)(light ? 30 : 42), accent.R, accent.G, accent.B));
+        Set("BadgeSurface", Blend(accent, Get("Card").Color, light ? .12 : .24));
+        Set("BadgeText", light ? Blend(accent, Color.Parse("#151A26"), .75) : Blend(accent, Colors.White, .42));
+        Set("Focus", accent);
         if (app is not null) app.Resources["SystemAccentColor"] = accent;
     }
 }

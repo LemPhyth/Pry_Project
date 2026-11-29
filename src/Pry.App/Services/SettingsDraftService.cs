@@ -57,7 +57,9 @@ public static partial class SettingsDraftService
         BubbleFontSize = Math.Clamp(draft.BubbleFontSize, 11, 24),
         BubbleMaxWidth = Math.Clamp(draft.BubbleMaxWidth, 280, 900),
         BubbleSpacing = Math.Clamp(draft.BubbleSpacing, 2, 36),
-        MainWindowLayoutMode = draft.MainWindowLayoutMode
+        MainWindowLayoutMode = draft.MainWindowLayoutMode,
+        ChatComposerStyle = source.ChatComposerStyle,
+        ShowComposerStatusHint = source.ShowComposerStatusHint
     };
 
     [GeneratedRegex("^#[0-9A-Fa-f]{6}$", RegexOptions.CultureInvariant)]

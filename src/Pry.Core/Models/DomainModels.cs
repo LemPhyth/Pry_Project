@@ -242,6 +242,8 @@ public sealed record ThemePreferences
         new Dictionary<string, ImageDisplayPreferences>();
     public string ThemeMode { get; init; } = "system";
     public string MainWindowLayoutMode { get; init; } = MainWindowLayoutModes.Messenger;
+    public string ChatComposerStyle { get; init; } = ChatComposerStyles.Edge;
+    public bool ShowComposerStatusHint { get; init; }
     public string AccentColor { get; init; } = "#B148C6";
     public bool UseGlassEffects { get; init; } = true;
     public bool LiveSidebarResize { get; init; }

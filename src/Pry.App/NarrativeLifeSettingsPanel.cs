@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Pry.App.Services;
 using Pry.Client;
@@ -13,21 +14,35 @@ internal sealed class NarrativeLifeSettingsPanel : UserControl
     private SaveNarrativeLifePolicyRequest? _pendingSave;
     private readonly CheckBox _enabled = new() { Content = "允许角色独立生活（默认关闭）" };
     private readonly NumericUpDown _interval = new() { Minimum = 60, Maximum = 604800, Value = 7200, Increment = 60 };
-    private readonly TextBlock _status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+    private readonly TextBlock _status = new() { TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19, Foreground = PryVisualTheme.Get("Muted") };
     private readonly Border _error = new() { IsVisible = false };
     private readonly Button _save = new() { Content = "仅保存独立生活设置" };
+
     public NarrativeLifeSettingsPanel(PryBackendClient api, string character)
     {
         _api = api; _character = character;
+        _save.Classes.Add("primary");
+        _save.CornerRadius = new CornerRadius(15);
         var refresh = new Button { Content = "读取生活状态" };
         refresh.Click += async (_, _) => await LoadAsync();
         _save.Click += async (_, _) => await SaveAsync();
-        Content = new StackPanel { Spacing = 12, Children = { PryUi.Heading("角色独立生活"),
-            PryUi.Hint("近况推进可以只更新角色世界，不发送消息。此开关不会开启主动联系或后台 API；使用远端模型仍须独立许可与额度。"),
-            _enabled, PryUi.Field("场景评估间隔（秒，60 至 604800）", _interval),
-            PryUi.Actions(refresh, _save), _status, _error } };
+        Content = new StackPanel
+        {
+            Spacing = 12,
+            Children =
+            {
+                PryUi.Heading("角色独立生活"),
+                PryUi.Hint("近况推进可以只更新角色世界，不发送消息。此开关不会开启主动联系或后台 API；使用远端模型仍须独立许可与额度。"),
+                _enabled,
+                PryUi.Field("场景评估间隔（秒，60 至 604800）", _interval),
+                PryUi.Actions(refresh, _save),
+                PryUi.InsetCard(_status),
+                _error
+            }
+        };
         AttachedToVisualTree += async (_, _) => await LoadAsync();
     }
+
     private async Task LoadAsync()
     {
         _save.IsEnabled = false;
@@ -46,6 +61,7 @@ internal sealed class NarrativeLifeSettingsPanel : UserControl
         catch (Exception ex) { ShowError(ex); }
         finally { _save.IsEnabled = _policy is not null; }
     }
+
     private async Task SaveAsync()
     {
         if (_policy is null) return;

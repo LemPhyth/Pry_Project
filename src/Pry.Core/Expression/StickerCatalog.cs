@@ -39,7 +39,8 @@ public sealed class StickerCatalog(string builtInManifestPath, string userDirect
         {
             Id = id, Name = string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(sourcePath) : name.Trim(),
             FilePath = target, Source = StickerSource.User,
-            Emotions = emotions.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct().ToArray()
+            Emotions = emotions.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct().ToArray(),
+            LikelyBackchannel = true
         };
         _stickers.Add(sticker);
         await SaveUsersAsync(cancellationToken);

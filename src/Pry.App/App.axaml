@@ -1,105 +1,241 @@
 <Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="Pry.App.App" RequestedThemeVariant="Default">
   <Application.Resources>
-    <SolidColorBrush x:Key="PryAccentBrush" Color="#B148C6"/>
+    <SolidColorBrush x:Key="PryAccentBrush" Color="#5B8CFF"/>
     <SolidColorBrush x:Key="PryAccentTextBrush" Color="#FFFFFF"/>
-    <SolidColorBrush x:Key="PryCanvasBrush" Color="#0E1621"/>
-    <SolidColorBrush x:Key="PryPanelBrush" Color="#17212B"/>
-    <SolidColorBrush x:Key="PryCardBrush" Color="#182533"/>
-    <SolidColorBrush x:Key="PryPopupBrush" Color="#182533"/>
-    <SolidColorBrush x:Key="PryBorderBrush" Color="#263746"/>
-    <SolidColorBrush x:Key="PryTextBrush" Color="#F2F6FA"/>
-    <SolidColorBrush x:Key="PryMutedBrush" Color="#8EA2B5"/>
-    <SolidColorBrush x:Key="PryButtonBrush" Color="#273442"/>
-    <SolidColorBrush x:Key="PryButtonHoverBrush" Color="#344556"/>
-    <SolidColorBrush x:Key="PryButtonPressedBrush" Color="#40566B"/>
-    <SolidColorBrush x:Key="PrySelectionBrush" Color="#563069"/>
-    <SolidColorBrush x:Key="PryAssistantBubbleBrush" Color="#262034"/>
-    <SolidColorBrush x:Key="PryAssistantBorderBrush" Color="#3D3352"/>
-    <SolidColorBrush x:Key="PryUserBubbleBrush" Color="#472E5B"/>
-    <SolidColorBrush x:Key="PryUserBorderBrush" Color="#6F4A8E"/>
-    <SolidColorBrush x:Key="PryFloatingSurfaceBrush" Color="#E61E192B"/>
-    <SolidColorBrush x:Key="PryFloatingBorderBrush" Color="#423757"/>
-    <SolidColorBrush x:Key="PryComposerSurfaceBrush" Color="#F0241F32"/>
-    <SolidColorBrush x:Key="PryAmbientGlowBrush" Color="#40B148C6"/>
-    <SolidColorBrush x:Key="PryBadgeSurfaceBrush" Color="#3D2B50"/>
-    <SolidColorBrush x:Key="PryBadgeTextBrush" Color="#E4C8F6"/>
+    <SolidColorBrush x:Key="PryAccentHoverBrush" Color="#6E9BFF"/>
+    <SolidColorBrush x:Key="PryAccentPressedBrush" Color="#487AE6"/>
+    <SolidColorBrush x:Key="PryRailBrush" Color="#11141C"/>
+    <SolidColorBrush x:Key="PryRailBorderBrush" Color="#1F2534"/>
+    <SolidColorBrush x:Key="PrySidebarBrush" Color="#161A24"/>
+    <SolidColorBrush x:Key="PryCanvasBrush" Color="#1A1F2B"/>
+    <SolidColorBrush x:Key="PryHeaderBrush" Color="#EB181D28"/>
+    <SolidColorBrush x:Key="PryPanelBrush" Color="#1E2433"/>
+    <SolidColorBrush x:Key="PryCardBrush" Color="#23293A"/>
+    <SolidColorBrush x:Key="PryPopupBrush" Color="#252C3E"/>
+    <SolidColorBrush x:Key="PryInputBgBrush" Color="#202636"/>
+    <SolidColorBrush x:Key="PryBorderBrush" Color="#2C3448"/>
+    <SolidColorBrush x:Key="PryControlBorderBrush" Color="#3B455E"/>
+    <SolidColorBrush x:Key="PryTextBrush" Color="#F1F5FA"/>
+    <SolidColorBrush x:Key="PryMutedBrush" Color="#98A4B8"/>
+    <SolidColorBrush x:Key="PryButtonBrush" Color="#272F42"/>
+    <SolidColorBrush x:Key="PryButtonHoverBrush" Color="#323C54"/>
+    <SolidColorBrush x:Key="PryButtonPressedBrush" Color="#3D4966"/>
+    <SolidColorBrush x:Key="PryHoverRowBrush" Color="#212738"/>
+    <SolidColorBrush x:Key="PrySelectionBrush" Color="#26334D"/>
+    <SolidColorBrush x:Key="PrySelectedRowBrush" Color="#24314A"/>
+    <SolidColorBrush x:Key="PryAssistantBubbleBrush" Color="#252C3D"/>
+    <SolidColorBrush x:Key="PryAssistantBorderBrush" Color="#333C52"/>
+    <SolidColorBrush x:Key="PryUserBubbleBrush" Color="#4E78DE"/>
+    <SolidColorBrush x:Key="PryUserBubbleTextBrush" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="PryUserBorderBrush" Color="#638BF0"/>
+    <SolidColorBrush x:Key="PryFloatingSurfaceBrush" Color="#EB1F2534"/>
+    <SolidColorBrush x:Key="PryFloatingBorderBrush" Color="#343E56"/>
+    <SolidColorBrush x:Key="PryComposerSurfaceBrush" Color="#F0181D29"/>
+    <SolidColorBrush x:Key="PryAmbientGlowBrush" Color="#2A5B8CFF"/>
+    <SolidColorBrush x:Key="PryBadgeSurfaceBrush" Color="#283552"/>
+    <SolidColorBrush x:Key="PryBadgeTextBrush" Color="#B8CEFF"/>
+    <SolidColorBrush x:Key="PryOnlineBrush" Color="#34D399"/>
+    <SolidColorBrush x:Key="PryUnreadBadgeBrush" Color="#F25555"/>
+    <SolidColorBrush x:Key="PryDangerHoverBrush" Color="#E81123"/>
+    <SolidColorBrush x:Key="PryOverlayBackdropBrush" Color="#7807090F"/>
+    <SolidColorBrush x:Key="PryErrorBrush" Color="#FF8FA3"/>
+    <SolidColorBrush x:Key="PryWarningBrush" Color="#F4C96B"/>
+    <SolidColorBrush x:Key="PryFocusBrush" Color="#5B8CFF"/>
   </Application.Resources>
   <Application.Styles>
     <FluentTheme />
     <Style Selector="Window">
       <Setter Property="Icon" Value="/Assets/Pry.ico"/>
-      <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI"/>
+      <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI, Inter"/>
       <Setter Property="FontSize" Value="14"/>
       <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
     </Style>
+
+    <!-- Crisp zero-overhead Buttons across the entire app (no global per-button BrushTransitions) -->
     <Style Selector="Button">
       <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
-      <Setter Property="MinHeight" Value="36"/>
+      <Setter Property="MinHeight" Value="34"/>
       <Setter Property="Background" Value="{DynamicResource PryButtonBrush}"/>
       <Setter Property="BorderBrush" Value="Transparent"/>
       <Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="CornerRadius" Value="8"/>
-      <Setter Property="Padding" Value="16,8"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="14,7"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
-    <Style Selector="Button:pointerover"><Setter Property="Background" Value="{DynamicResource PryButtonHoverBrush}"/></Style>
-    <Style Selector="Button:pressed"><Setter Property="Background" Value="{DynamicResource PryButtonPressedBrush}"/></Style>
-    <Style Selector="Button.primary"><Setter Property="Background" Value="{DynamicResource PryAccentBrush}"/><Setter Property="Foreground" Value="{DynamicResource PryAccentTextBrush}"/></Style>
-    <Style Selector="Button.primary:pointerover"><Setter Property="Background" Value="{DynamicResource PryAccentHoverBrush}"/></Style>
-    <Style Selector="Button.primary:pressed"><Setter Property="Background" Value="{DynamicResource PryAccentPressedBrush}"/></Style>
-    <Style Selector="Button:focus-visible"><Setter Property="BorderBrush" Value="{DynamicResource PryFocusBrush}"/><Setter Property="BorderThickness" Value="2"/></Style>
-    <Style Selector="Button:disabled"><Setter Property="Opacity" Value="0.5"/></Style>
-    <Style Selector="Button.danger"><Setter Property="Foreground" Value="{DynamicResource PryErrorBrush}"/></Style>
-    <Style Selector="Button:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource PryButtonHoverBrush}"/><Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/></Style>
-    <Style Selector="Button:pressed /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource PryButtonPressedBrush}"/></Style>
-    <Style Selector="Button.danger:pointerover /template/ ContentPresenter"><Setter Property="Foreground" Value="{DynamicResource PryErrorBrush}"/></Style>
-    <Style Selector="ComboBox, NumericUpDown"><Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="CornerRadius" Value="8"/></Style>
-    <Style Selector="CheckBox"><Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/></Style>
-    <Style Selector="Expander"><Setter Property="HorizontalAlignment" Value="Stretch"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="CornerRadius" Value="8"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="Transparent"/></Style>
-    <Style Selector="FlyoutPresenter, MenuFlyoutPresenter"><Setter Property="Background" Value="{DynamicResource PryPopupBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/><Setter Property="CornerRadius" Value="12"/></Style>
-    <Style Selector="TextBox, ComboBox, NumericUpDown"><Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/><Setter Property="Background" Value="{DynamicResource PryCardBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource PryControlBorderBrush}"/><Setter Property="MinHeight" Value="36"/></Style>
-    <Style Selector="TextBox:focus"><Setter Property="BorderBrush" Value="{DynamicResource PryFocusBrush}"/></Style>
-    <Style Selector="Button.composer-action"><Setter Property="Padding" Value="0"/><Setter Property="MinWidth" Value="0"/><Setter Property="MinHeight" Value="0"/></Style>
-    <Style Selector="Button.recording"><Setter Property="Background" Value="#D75454"/><Setter Property="Foreground" Value="White"/></Style>
+    <Style Selector="Button:pointerover">
+      <Setter Property="Background" Value="{DynamicResource PryButtonHoverBrush}"/>
+    </Style>
+    <Style Selector="Button:pressed">
+      <Setter Property="Background" Value="{DynamicResource PryButtonPressedBrush}"/>
+    </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryButtonHoverBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+    </Style>
+    <Style Selector="Button:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryButtonPressedBrush}"/>
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="{DynamicResource PryAccentBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentTextBrush}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.primary:pointerover">
+      <Setter Property="Background" Value="{DynamicResource PryAccentHoverBrush}"/>
+    </Style>
+    <Style Selector="Button.primary:pressed">
+      <Setter Property="Background" Value="{DynamicResource PryAccentPressedBrush}"/>
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryAccentHoverBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentTextBrush}"/>
+    </Style>
+    <Style Selector="Button.primary:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryAccentPressedBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryAccentTextBrush}"/>
+    </Style>
+    <Style Selector="Button.ghost">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="10,6"/>
+    </Style>
+    <Style Selector="Button.ghost:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryHoverRowBrush}"/>
+    </Style>
+    <Style Selector="Button.danger">
+      <Setter Property="Foreground" Value="{DynamicResource PryErrorBrush}"/>
+    </Style>
+    <Style Selector="Button.danger:pointerover /template/ ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource PryErrorBrush}"/>
+    </Style>
+    <Style Selector="Button:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource PryFocusBrush}"/>
+      <Setter Property="BorderThickness" Value="2"/>
+    </Style>
+    <Style Selector="Button:disabled">
+      <Setter Property="Opacity" Value="0.45"/>
+    </Style>
+    <Style Selector="Button.composer-action">
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="MinWidth" Value="0"/>
+      <Setter Property="MinHeight" Value="0"/>
+    </Style>
+    <Style Selector="Button.recording">
+      <Setter Property="Background" Value="#E5484D"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Button.recording:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#DC3E42"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
     <Style Selector="Button.sidebar-nav">
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="CornerRadius" Value="10"/>
       <Setter Property="HorizontalContentAlignment" Value="Left"/>
-      <Setter Property="Padding" Value="14,11"/>
+      <Setter Property="Padding" Value="12,10"/>
     </Style>
-    <Style Selector="Button.sidebar-nav:pointerover"><Setter Property="Background" Value="{DynamicResource PryButtonHoverBrush}"/></Style>
-    <Style Selector="ListBoxItem:selected"><Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/></Style>
-    <Style Selector="ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource PrySelectionBrush}"/></Style>
-    <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource PryButtonHoverBrush}"/></Style>
-    <Style Selector="Button.primary:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource PryAccentHoverBrush}"/><Setter Property="Foreground" Value="{DynamicResource PryAccentTextBrush}"/></Style>
-    <Style Selector="Button.primary:pressed /template/ ContentPresenter"><Setter Property="Background" Value="{DynamicResource PryAccentPressedBrush}"/></Style>
-    <Style Selector="TextBox"><Setter Property="CornerRadius" Value="8"/><Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/><Setter Property="BorderThickness" Value="1"/></Style>
-    <Style Selector="ScrollViewer.pry-chat-scroll ScrollBar:vertical">
-      <Setter Property="Width" Value="8"/>
-      <Setter Property="Margin" Value="0,8,2,8"/>
-      <Setter Property="Background" Value="Transparent"/>
+    <Style Selector="Button.sidebar-nav:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryHoverRowBrush}"/>
     </Style>
-    <Style Selector="ScrollViewer.pry-chat-scroll ScrollBar:vertical /template/ Thumb">
-      <Setter Property="Background" Value="{DynamicResource PryAccentBrush}"/>
-      <Setter Property="CornerRadius" Value="4"/>
-      <Setter Property="MinHeight" Value="34"/>
-    </Style>
-    <Style Selector="ScrollViewer.pry-chat-scroll ScrollBar:vertical /template/ RepeatButton">
-      <Setter Property="IsVisible" Value="False"/>
-    </Style>
-    <Style Selector="ScrollViewer.pry-settings-scroll ScrollBar:vertical">
-      <Setter Property="Width" Value="8"/>
-      <Setter Property="Margin" Value="0,4,2,4"/>
-      <Setter Property="Background" Value="Transparent"/>
-    </Style>
-    <Style Selector="ScrollViewer.pry-settings-scroll ScrollBar:vertical /template/ Thumb">
-      <Setter Property="Background" Value="{DynamicResource PryAccentBrush}"/>
-      <Setter Property="CornerRadius" Value="4"/>
+
+    <!-- Inputs & form controls -->
+    <Style Selector="TextBox, ComboBox, NumericUpDown">
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+      <Setter Property="Background" Value="{DynamicResource PryInputBgBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="10"/>
       <Setter Property="MinHeight" Value="36"/>
     </Style>
-    <Style Selector="ScrollViewer.pry-settings-scroll ScrollBar:vertical /template/ RepeatButton">
+    <Style Selector="ComboBox, NumericUpDown">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="{DynamicResource PryInputBgBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryControlBorderBrush}"/>
+    </Style>
+    <Style Selector="TextBox:focus">
+      <Setter Property="BorderBrush" Value="{DynamicResource PryFocusBrush}"/>
+    </Style>
+    <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="{DynamicResource PryInputBgBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryFocusBrush}"/>
+    </Style>
+    <Style Selector="TextBox:disabled">
+      <Setter Property="Opacity" Value="0.58"/>
+    </Style>
+    <Style Selector="TextBox:disabled /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="{DynamicResource PryInputBgBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryBorderBrush}"/>
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+    </Style>
+    <Style Selector="TabItem">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="MinHeight" Value="42"/>
+      <Setter Property="Padding" Value="16,8"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryMutedBrush}"/>
+    </Style>
+    <Style Selector="TabItem:pointerover /template/ ContentPresenter">
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+    </Style>
+    <Style Selector="TabItem:selected">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource PryTextBrush}"/>
+    </Style>
+    <Style Selector="Expander">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="FlyoutPresenter, MenuFlyoutPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryPopupBrush}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PryFloatingBorderBrush}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="14"/>
+      <Setter Property="Padding" Value="6"/>
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="CornerRadius" Value="10"/>
+    </Style>
+    <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PryHoverRowBrush}"/>
+    </Style>
+    <Style Selector="ListBoxItem:selected">
+      <Setter Property="Background" Value="{DynamicResource PrySelectedRowBrush}"/>
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PrySelectedRowBrush}"/>
+    </Style>
+    <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PrySelectedRowBrush}"/>
+    </Style>
+
+    <!-- Sleek minimal scrollbars -->
+    <Style Selector="ScrollViewer ScrollBar:vertical">
+      <Setter Property="Width" Value="7"/>
+      <Setter Property="Margin" Value="0,6,2,6"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Opacity" Value="0.65"/>
+    </Style>
+    <Style Selector="ScrollViewer ScrollBar:vertical:pointerover">
+      <Setter Property="Opacity" Value="1"/>
+    </Style>
+    <Style Selector="ScrollViewer ScrollBar:vertical /template/ Thumb">
+      <Setter Property="Background" Value="{DynamicResource PryControlBorderBrush}"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="MinHeight" Value="32"/>
+    </Style>
+    <Style Selector="ScrollViewer ScrollBar:vertical:pointerover /template/ Thumb">
+      <Setter Property="Background" Value="{DynamicResource PryAccentBrush}"/>
+    </Style>
+    <Style Selector="ScrollViewer ScrollBar:vertical /template/ RepeatButton">
       <Setter Property="IsVisible" Value="False"/>
     </Style>
   </Application.Styles>

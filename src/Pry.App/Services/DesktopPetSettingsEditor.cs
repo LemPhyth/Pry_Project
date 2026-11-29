@@ -10,12 +10,16 @@ public sealed class DesktopPetSettingsEditor
     private readonly CheckBox _enabled;
     private readonly CheckBox _alwaysOnTop;
     private readonly NumericUpDown _scale;
+    private readonly string? _expandDirection;
+    private readonly string? _petId;
 
     public DesktopPetSettingsEditor(DesktopPetPreferences value, SettingsUiFactory ui)
     {
+        _expandDirection = value.ExpandDirection;
+        _petId = value.PetId;
         Panel = new StackPanel { Margin = new Thickness(28), Spacing = 14 };
         ui.AddHeader(Panel, "桌宠与托盘");
-        _enabled = new CheckBox { Content = "启用桌宠模式（等待美术素材）", IsChecked = value.Enabled };
+        _enabled = new CheckBox { Content = "启用普莱桌面桌宠（粗线条矢量蝴蝶结）", IsChecked = value.Enabled };
         _alwaysOnTop = new CheckBox { Content = "桌宠始终置顶", IsChecked = value.AlwaysOnTop };
         _scale = ui.CreateNumber((decimal)value.Scale, .5m, 3, .1m);
         Panel.Children.Add(_enabled);
@@ -23,7 +27,7 @@ public sealed class DesktopPetSettingsEditor
         ui.AddField(Panel, "桌宠缩放", _scale);
         Panel.Children.Add(new TextBlock
         {
-            Text = "托盘菜单会始终可用；桌宠渲染将在你提供美术素材后接入现有占位接口。",
+            Text = "点击蝴蝶结中心的金色四角星，蝴蝶结会旋转收拢并向左划出黑色对话窗；点击/双击蓝色蝶翼可触发互动与戳一戳。",
             TextWrapping = TextWrapping.Wrap,
             Foreground = Brush.Parse("#7F91A4")
         });
@@ -35,6 +39,8 @@ public sealed class DesktopPetSettingsEditor
     {
         Enabled = _enabled.IsChecked == true,
         AlwaysOnTop = _alwaysOnTop.IsChecked == true,
-        Scale = Math.Clamp((double)(_scale.Value ?? 1), .5, 3)
+        Scale = Math.Clamp((double)(_scale.Value ?? 1), .5, 3),
+        ExpandDirection = _expandDirection,
+        PetId = _petId
     };
 }

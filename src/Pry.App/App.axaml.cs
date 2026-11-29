@@ -8,14 +8,23 @@ using Avalonia.Platform;
 using Avalonia.Threading;
 using Microsoft.AspNetCore.Builder;
 using Pry.Api;
+using Pry.App.DesktopPet;
 using Pry.Client;
+using Pry.Contracts;
+using Pry.Core.Models;
 
 namespace Pry.App;
 
 public sealed partial class App : Application
 {
     private TrayIcon? _trayIcon;
+    private NativeMenuItem? _trayPetMenuItem;
+    private NativeMenuItem? _trayUnlockPetItem;
     private IPryMainWindow? _mainWindow;
+    private Services.ConversationSyncBus? _syncBus;
+    private DesktopPetHostService? _desktopPetHost;
+    private string? _dataDirectory;
+    private PryBackendClient? _apiClient;
     private WebApplication? _backend;
     private HttpClient? _backendHttpClient;
 
@@ -46,6 +55,7 @@ public sealed partial class App : Application
             // 发现只认那份目录里 runtime.json 的端口与令牌，界面层没有备用端口；文件缺席、进程已退出或连不上
             // 都回落到内嵌，那条路径由 Kestrel 自己选端口（:0）再读回来，用的还是这同一个 builder。
             var hostBuilder = BackendApplication.CreateHostBuilder();
+            _dataDirectory = Pry.App.Services.BackendLocator.ResolveDataDirectory(hostBuilder);
             var discovered = await Pry.App.Services.BackendLocator.TryConnectAsync(hostBuilder);
             _backendHttpClient = discovered ?? await StartEmbeddedBackendAsync(hostBuilder);
             await CreateMainWindowAsync(desktop);
@@ -72,13 +82,40 @@ public sealed partial class App : Application
 
     private async Task CreateMainWindowAsync(IClassicDesktopStyleApplicationLifetime desktop)
     {
-        var api = new PryBackendClient(_backendHttpClient ?? throw new InvalidOperationException("本地 API 客户端尚未建立。"));
+        var api = _apiClient = new PryBackendClient(_backendHttpClient ?? throw new InvalidOperationException("本地 API 客户端尚未建立。"));
         var preferences = await api.GetPreferencesAsync();
-        // Both historical layout preferences open the new unified companion workspace.
-        var messenger = new PryMessengerWindow(api);
+        _syncBus ??= new Services.ConversationSyncBus();
+        if (_desktopPetHost is null)
+        {
+            var petsDir = string.IsNullOrWhiteSpace(_dataDirectory) ? null : Path.Combine(_dataDirectory, "desktop-pets");
+            var registry = new DesktopPetRegistry(petsDir);
+            _desktopPetHost = new DesktopPetHostService(api, _syncBus, registry);
+            _desktopPetHost.OpenMainWindowRequested += () => _mainWindow?.ShowFromTray();
+            _desktopPetHost.StateChanged += SyncDesktopPetIndicators;
+        }
+        var messenger = new PryMessengerWindow(api, _syncBus, _desktopPetHost.Registry);
         messenger.RestartRequested += () => RestartFrontendAsync(desktop);
+        messenger.DesktopPetPreferencesChanged += updated => _desktopPetHost?.ApplyPreferences(updated);
+        messenger.ActiveConversationChanged += (roomId, character) => _syncBus.PublishActiveConversation(roomId, character);
+        messenger.ToggleDesktopPetRequested += () => _ = _desktopPetHost?.ToggleEnabledAsync();
+        messenger.EventStreamReArmed += () => _syncBus.PublishEventStreamReArmed();
         _mainWindow = messenger;
         desktop.MainWindow = _mainWindow.HostWindow;
+        _desktopPetHost.ApplyPreferences(preferences.DesktopPet);
+    }
+
+    private void SyncDesktopPetIndicators()
+    {
+        var visible = _desktopPetHost?.IsVisible == true;
+        if (_trayPetMenuItem is not null) _trayPetMenuItem.IsChecked = visible;
+        if (_trayUnlockPetItem is not null) _trayUnlockPetItem.IsEnabled = _desktopPetHost?.IsClickThroughLocked == true;
+        if (_mainWindow is PryMessengerWindow messenger) messenger.SetDesktopPetActiveIndicator(visible);
+    }
+
+    private void CloseDesktopPet()
+    {
+        _desktopPetHost?.Dispose();
+        _desktopPetHost = null;
     }
 
     private async Task RestartFrontendAsync(IClassicDesktopStyleApplicationLifetime desktop)
@@ -142,10 +179,14 @@ public sealed partial class App : Application
         if (_mainWindow is null) return;
         var open = new NativeMenuItem("打开聊天窗口"); var model = new NativeMenuItem("查看模型链接信息");
         var topmost = new NativeMenuItem("聊天窗口始终置顶") { ToggleType = NativeMenuItemToggleType.CheckBox };
-        var pet = new NativeMenuItem("桌宠模式（等待美术素材）") { IsEnabled = false }; var exit = new NativeMenuItem("退出…");
+        var pet = _trayPetMenuItem = new NativeMenuItem("显示桌面桌宠") { ToggleType = NativeMenuItemToggleType.CheckBox, IsChecked = _desktopPetHost?.Preferences.Enabled == true };
+        var unlockPet = _trayUnlockPetItem = new NativeMenuItem("解除桌宠穿透锁定") { IsEnabled = _desktopPetHost?.IsClickThroughLocked == true };
+        var exit = new NativeMenuItem("退出…");
         open.Click += (_, _) => _mainWindow.ShowFromTray(); model.Click += async (_, _) => await ShowInfoAsync("模型链接信息", _mainWindow.ActiveModelLink);
+        pet.Click += async (_, _) => { if (_desktopPetHost is not null) await _desktopPetHost.ToggleEnabledAsync(); };
+        unlockPet.Click += (_, _) => _desktopPetHost?.SetClickThroughLocked(false);
         topmost.Click += (_, _) => { topmost.IsChecked = !topmost.IsChecked; _mainWindow.HostWindow.Topmost = topmost.IsChecked; }; exit.Click += async (_, _) => await AskExitAsync(desktop);
-        var menu = new NativeMenu { Items = { open, model, new NativeMenuItemSeparator(), pet, topmost, new NativeMenuItemSeparator(), exit } };
+        var menu = new NativeMenu { Items = { open, model, new NativeMenuItemSeparator(), pet, unlockPet, topmost, new NativeMenuItemSeparator(), exit } };
         _trayIcon = new TrayIcon { ToolTipText = "Pry 本地陪伴助手", Menu = menu, Icon = CreateApplicationIcon(), IsVisible = true };
         if (_mainWindow is PryMessengerWindow messenger)
             messenger.UnreadChanged += count =>
@@ -179,7 +220,7 @@ public sealed partial class App : Application
             ], messenger.AccentColor);
         if (!Services.TrayExit.IsConfirmed(result)) return;
         await Services.TrayExit.RunAsync(
-            () => _mainWindow!.PrepareForExitAsync(true),
+            async () => { CloseDesktopPet(); await _mainWindow!.PrepareForExitAsync(true); },
             DisposeBackendAsync,
             () => _trayIcon!.IsVisible = false,
             () => desktop.Shutdown());
@@ -187,10 +228,25 @@ public sealed partial class App : Application
 
     private async Task ShowInfoAsync(string title, string message)
     {
-        if (_mainWindow is null) return; _mainWindow.ShowFromTray(); var dialog = new Window { Title = title, Width = 500, Height = 190, WindowStartupLocation = WindowStartupLocation.CenterOwner }; var close = new Button { Content = "关闭", HorizontalAlignment = HorizontalAlignment.Right }; close.Click += (_, _) => dialog.Close();
-        dialog.Content = CreateDialogSurface(new StackPanel { Margin = new Thickness(24), Spacing = 18, Children = { new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap }, close } }); await dialog.ShowDialog(_mainWindow.HostWindow);
+        if (_mainWindow is null) return;
+        _mainWindow.ShowFromTray();
+        var dialog = new Window
+        {
+            Title = title, Width = 480, Height = 190,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = Services.PryVisualTheme.Get("Popup"),
+            Icon = CreateApplicationIcon()
+        };
+        var close = new Button { Content = "关闭", Classes = { "primary" }, CornerRadius = new CornerRadius(15), HorizontalAlignment = HorizontalAlignment.Right };
+        close.Click += (_, _) => dialog.Close();
+        dialog.Content = CreateDialogSurface(new StackPanel
+        {
+            Margin = new Thickness(24), Spacing = 18,
+            Children = { new TextBlock { Text = message, FontSize = 14, LineHeight = 22, TextWrapping = Avalonia.Media.TextWrapping.Wrap }, close }
+        });
+        await dialog.ShowDialog(_mainWindow.HostWindow);
     }
 
-    private static Border CreateDialogCard(Control content) => new() { Background = Avalonia.Media.Brush.Parse("#182235"), BorderBrush = Avalonia.Media.Brush.Parse("#34495E"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(13), Padding = new Thickness(18), Child = content };
-    private static Control CreateDialogSurface(Control content) => new Grid { Background = Avalonia.Media.Brush.Parse("#101827"), Children = { content } };
+    private static Border CreateDialogCard(Control content) => new() { Background = Services.PryVisualTheme.Get("Card"), BorderBrush = Services.PryVisualTheme.Get("Border"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(18), Child = content };
+    private static Control CreateDialogSurface(Control content) => new Grid { Background = Services.PryVisualTheme.Get("Popup"), Children = { content } };
 }

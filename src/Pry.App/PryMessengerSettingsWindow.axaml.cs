@@ -1,9 +1,12 @@
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Pry.App.DesktopPet;
 using Pry.Client;
 using Pry.Contracts;
 using Pry.Core.Models;
@@ -13,7 +16,14 @@ namespace Pry.App;
 
 public sealed partial class PryMessengerSettingsWindow : UserControl
 {
+    private static readonly string[] CuratedAccents =
+    [
+        "#2563EB", "#3B6CE8", "#6D4AFF", "#9333EA", "#DB2777",
+        "#0D9488", "#15803D", "#C2410C", "#DC2626", "#475569"
+    ];
+
     private readonly PryBackendClient _api;
+    private readonly DesktopPetRegistry _petRegistry;
     private readonly string? _contextCharacterId;
     private readonly string? _contextConversationId;
     private ClientPreferencesResponse? _preferences;
@@ -32,13 +42,21 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
 
     public PryMessengerSettingsWindow() : this(PryBackendClient.Unattached()) { }
 
-    public PryMessengerSettingsWindow(PryBackendClient api, string? characterId = null, string? conversationId = null)
+    public PryMessengerSettingsWindow(PryBackendClient api, string? characterId = null, string? conversationId = null, DesktopPetRegistry? petRegistry = null)
     {
         _api = api;
+        _petRegistry = petRegistry ?? new DesktopPetRegistry();
         _contextCharacterId = characterId;
         _contextConversationId = conversationId;
         InitializeComponent();
+        BuildAccentSwatches();
         WireShortcutRecorders();
+        BackgroundOpacityBox.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) UpdateSliderReadouts(); };
+        BackgroundDimBox.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) UpdateSliderReadouts(); };
+        BackgroundBlurBox.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) UpdateSliderReadouts(); };
+        AvatarSizeBox.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) UpdateSliderReadouts(); };
+        BubbleFontSizeBox.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) UpdateSliderReadouts(); };
+        DesktopPetScaleBox.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) UpdateSliderReadouts(); };
         ContextSizeBox.Spinned += (_, args) =>
         {
             args.Handled = true;
@@ -51,6 +69,62 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
     public bool Saved { get; private set; }
     public bool LayoutChanged { get; private set; }
     public event Action? CloseRequested;
+
+    private void BuildAccentSwatches()
+    {
+        AccentSwatchPanel.Children.Clear();
+        foreach (var hex in CuratedAccents)
+        {
+            var swatch = new Button
+            {
+                Classes = { "swatch" },
+                Background = Brush.Parse(hex)
+            };
+            ToolTip.SetTip(swatch, hex);
+            swatch.Click += (_, _) => AccentColorBox.Text = hex;
+            AccentSwatchPanel.Children.Add(swatch);
+        }
+    }
+
+    private void UpdateSliderReadouts()
+    {
+        BackgroundOpacityValue.Text = $"{Math.Round(BackgroundOpacityBox.Value * 100)}%";
+        BackgroundDimValue.Text = $"{Math.Round(BackgroundDimBox.Value * 100)}%";
+        BackgroundBlurValue.Text = $"{Math.Round(BackgroundBlurBox.Value)} px";
+        AvatarSizeValue.Text = $"{Math.Round(AvatarSizeBox.Value)} px";
+        BubbleFontSizeValue.Text = $"{BubbleFontSizeBox.Value:0.#} px";
+        DesktopPetScaleValue.Text = $"{Math.Round(DesktopPetScaleBox.Value * 100)}%";
+    }
+
+    private void SwitchSection(Button activeButton, StackPanel activeSection)
+    {
+        var pairs = new (Button Btn, StackPanel Section)[]
+        {
+            (NavAppearanceButton, AppearanceSection),
+            (NavChatButton, ChatSection),
+            (NavShortcutsButton, ShortcutsSection),
+            (NavProfileButton, ProfileSection),
+            (NavModelsButton, ModelsSection),
+            (NavProactiveButton, ProactiveSection),
+            (NavBackupButton, BackupSection)
+        };
+        foreach (var (btn, section) in pairs)
+        {
+            var isTarget = ReferenceEquals(section, activeSection);
+            btn.Classes.Set("active", isTarget);
+            section.IsVisible = isTarget;
+        }
+        SettingsScroll.ScrollToHome();
+        UiMotion.AnimateFadeSlide(activeSection, fromY: 8, durationMs: 170);
+    }
+
+    private void NavAppearance_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavAppearanceButton, AppearanceSection);
+    private void NavChat_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavChatButton, ChatSection);
+    private void NavShortcuts_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavShortcutsButton, ShortcutsSection);
+    private void NavProfile_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavProfileButton, ProfileSection);
+    private void NavModels_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavModelsButton, ModelsSection);
+    private void NavProactive_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavProactiveButton, ProactiveSection);
+    private void NavBackup_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavBackupButton, BackupSection);
 
     private void WireShortcutRecorders()
     {
@@ -124,9 +198,46 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
             ThemeModeBox.SelectedItem = ThemeModeBox.Items.Cast<ComboBoxItem>().FirstOrDefault(item => (string?)item.Tag == _preferences.Theme.ThemeMode);
             AccentColorBox.Text = _preferences.Theme.AccentColor;
             GlassEffectsBox.IsChecked = _preferences.Theme.UseGlassEffects;
+            MainWindowLayoutBox.ItemsSource = new[]
+            {
+                new ComboBoxItem { Tag = MainWindowLayoutModes.Messenger, Content = "现代三栏陪伴版（默认 · QQ 风格左侧导航栏）" },
+                new ComboBoxItem { Tag = MainWindowLayoutModes.Card, Content = "经典双栏沉浸卡片版（老版 UI · 顶部快捷导航 + 居中胶囊画布）" }
+            };
+            var currentLayoutMode = string.Equals(_preferences.Theme.MainWindowLayoutMode, MainWindowLayoutModes.Card, StringComparison.OrdinalIgnoreCase)
+                ? MainWindowLayoutModes.Card
+                : MainWindowLayoutModes.Messenger;
+            MainWindowLayoutBox.SelectedItem = MainWindowLayoutBox.Items
+                .Cast<ComboBoxItem>().FirstOrDefault(item => (string?)item.Tag == currentLayoutMode);
+
+            ChatComposerStyleBox.ItemsSource = new[]
+            {
+                new ComboBoxItem { Tag = ChatComposerStyles.Edge, Content = "贴边全宽（经典 QQ 风格，气泡与输入栏贴合窗口边界）" },
+                new ComboBoxItem { Tag = ChatComposerStyles.Capsule, Content = "悬浮胶囊输入栏（圆角悬浮卡片，让背景壁纸完整透出）" }
+            };
+            var currentComposerStyle = string.Equals(_preferences.Theme.ChatComposerStyle, ChatComposerStyles.Capsule, StringComparison.OrdinalIgnoreCase)
+                ? ChatComposerStyles.Capsule
+                : ChatComposerStyles.Edge;
+            ChatComposerStyleBox.SelectedItem = ChatComposerStyleBox.Items
+                .Cast<ComboBoxItem>().FirstOrDefault(item => (string?)item.Tag == currentComposerStyle);
+            AvatarSizeBox.Value = Math.Clamp(_preferences.Theme.AvatarSize, 32, 60);
+            BubbleFontSizeBox.Value = Math.Clamp(_preferences.Theme.BubbleFontSize, 12, 20);
+            ShowComposerStatusHintBox.IsChecked = _preferences.Theme.ShowComposerStatusHint;
             BackgroundOpacityBox.Value = _preferences.Theme.BackgroundImageOpacity;
             BackgroundDimBox.Value = _preferences.Theme.BackgroundDimOpacity;
             BackgroundBlurBox.Value = _preferences.Theme.BackgroundBlurRadius;
+            DesktopPetEnabledBox.IsChecked = _preferences.DesktopPet.Enabled;
+            DesktopPetAlwaysOnTopBox.IsChecked = _preferences.DesktopPet.AlwaysOnTop;
+            PopulateDesktopPetChoices(_preferences.DesktopPet.PetId);
+            DesktopPetExpandDirectionBox.ItemsSource = new[]
+            {
+                new ComboBoxItem { Tag = "left", Content = "向左展开（默认，适合放在桌面右侧）" },
+                new ComboBoxItem { Tag = "right", Content = "向右展开（适合放在桌面左侧）" }
+            };
+            var currentDir = _preferences.DesktopPet.IsExpandRight ? "right" : "left";
+            DesktopPetExpandDirectionBox.SelectedItem = DesktopPetExpandDirectionBox.Items
+                .Cast<ComboBoxItem>().FirstOrDefault(item => (string?)item.Tag == currentDir);
+            DesktopPetScaleBox.Value = Math.Clamp(_preferences.DesktopPet.Scale, 0.5, 2.0);
+            UpdateSliderReadouts();
             var turn = _preferences.TurnTaking ?? new TurnTakingSettings();
             SplitRepliesBox.IsChecked = turn.SplitReplies;
             ListeningSignalsBox.IsChecked = turn.EnableListeningSignals;
@@ -211,8 +322,8 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
 
             var activeLabel = _models.FirstOrDefault(m => m.Id == textModelId)?.DisplayName ?? textModelId ?? "未选择";
             RuntimeText.Text = runtime.State == "ready"
-                ? $"本地服务运行正常 · 当前文字模型：{activeLabel}"
-                : $"{runtime.Error ?? runtime.State} · 当前文字模型：{activeLabel}";
+                ? $"运行正常\n当前模型：{activeLabel}"
+                : $"{runtime.Error ?? runtime.State}\n当前模型：{activeLabel}";
             DeviceText.Text = _devices.Count == 0 ? "未发现可用计算设备" : "计算设备：" + string.Join("、", _devices.Select(item => item.Name));
             await LoadPreviewAsync(UserAvatarPreview, _preferences.UserAvatarUrl);
             await LoadPreviewAsync(BackgroundPreview, _preferences.BackgroundUrl);
@@ -298,14 +409,16 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
     {
         var expanded = AdvancedSettingsToggle.IsChecked == true;
         AdvancedSettingsPanel.IsVisible = expanded;
-        AdvancedSettingsChevron.Text = expanded ? "\uE70E" : "\uE70D";
+        AdvancedSettingsChevron.Text = expanded ? "▴" : "▾";
+        if (expanded) UiMotion.AnimateFadeSlide(AdvancedSettingsPanel, fromY: 6, durationMs: 150);
     }
 
     private void ExplicitFeedbackToggle_Changed(object? sender, RoutedEventArgs e)
     {
         var expanded = ExplicitFeedbackToggle.IsChecked == true;
         ExplicitFeedbackPanel.IsVisible = expanded;
-        ExplicitFeedbackChevron.Text = expanded ? "\uE70E" : "\uE70D";
+        ExplicitFeedbackChevron.Text = expanded ? "▴" : "▾";
+        if (expanded) UiMotion.AnimateFadeSlide(ExplicitFeedbackPanel, fromY: 6, durationMs: 150);
     }
 
     private async void Save_Click(object? sender, RoutedEventArgs e)
@@ -313,11 +426,11 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
         if (_preferences is null) return;
         var displayName = DisplayNameBox.Text?.Trim();
         var accent = AccentColorBox.Text?.Trim() ?? "";
-        if (string.IsNullOrWhiteSpace(displayName)) { StatusText.Text = "显示名称不能为空"; DisplayNameBox.Focus(); return; }
-        if (!Regex.IsMatch(accent, "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")) { StatusText.Text = "强调色必须使用 #RRGGBB 格式"; AccentColorBox.Focus(); return; }
-        if (Choice(TextModelBox) is not ModelChoice textModel) { StatusText.Text = "请选择文字模型"; return; }
+        if (string.IsNullOrWhiteSpace(displayName)) { StatusText.Text = "显示名称不能为空"; SwitchSection(NavProfileButton, ProfileSection); DisplayNameBox.Focus(); return; }
+        if (!Regex.IsMatch(accent, "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")) { StatusText.Text = "强调色必须使用 #RRGGBB 格式"; SwitchSection(NavAppearanceButton, AppearanceSection); AccentColorBox.Focus(); return; }
+        if (Choice(TextModelBox) is not ModelChoice textModel) { StatusText.Text = "请选择文字模型"; SwitchSection(NavModelsButton, ModelsSection); return; }
         if (_models.Any(x => !x.Available && (x.Id == textModel.Id || x.Id == Choice(VisionModelBox)?.Id)))
-        { StatusText.Text = "所选模型文件不可用，请恢复文件并刷新或选择其他模型"; return; }
+        { StatusText.Text = "所选模型文件不可用，请恢复文件并刷新或选择其他模型"; SwitchSection(NavModelsButton, ModelsSection); return; }
         var shortcuts = new ShortcutSettings
         {
             Send = Shortcut(SendShortcutBox, "Enter"),
@@ -330,7 +443,9 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
         };
         if (SettingsDraftService.ValidateShortcuts(shortcuts) is { } shortcutError)
         {
-            StatusText.Text = shortcutError.Message; return;
+            StatusText.Text = shortcutError.Message;
+            SwitchSection(NavShortcutsButton, ShortcutsSection);
+            return;
         }
 
         try
@@ -345,8 +460,9 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
                 DebounceMs = (int)(DebounceBox.Value ?? oldTurn.DebounceMs),
                 StyleInstruction = StyleInstructionBox.Text?.Trim() ?? ""
             };
-            var selectedLayout = _preferences.Theme.MainWindowLayoutMode;
+            var selectedLayout = (MainWindowLayoutBox.SelectedItem as ComboBoxItem)?.Tag as string ?? MainWindowLayoutModes.Messenger;
             LayoutChanged = false;
+            var selectedComposerStyle = (ChatComposerStyleBox.SelectedItem as ComboBoxItem)?.Tag as string ?? ChatComposerStyles.Edge;
             var theme = _preferences.Theme with
             {
                 ThemeMode = (ThemeModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system",
@@ -355,14 +471,33 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
                 BackgroundImageOpacity = BackgroundOpacityBox.Value,
                 BackgroundDimOpacity = BackgroundDimBox.Value,
                 BackgroundBlurRadius = BackgroundBlurBox.Value,
-                MainWindowLayoutMode = selectedLayout
+                AvatarSize = Math.Round(Math.Clamp(AvatarSizeBox.Value, 32, 60)),
+                BubbleFontSize = Math.Round(Math.Clamp(BubbleFontSizeBox.Value, 12, 20), 1),
+                MainWindowLayoutMode = selectedLayout,
+                ChatComposerStyle = selectedComposerStyle,
+                ShowComposerStatusHint = ShowComposerStatusHintBox.IsChecked == true
+            };
+            var expandDirection = (DesktopPetExpandDirectionBox.SelectedItem as ComboBoxItem)?.Tag as string == "right"
+                ? "right"
+                : null;
+            var selectedPetTag = (DesktopPetProviderBox.SelectedItem as ComboBoxItem)?.Tag as string;
+            var petId = string.IsNullOrWhiteSpace(selectedPetTag) || string.Equals(selectedPetTag, DesktopPetRegistry.DefaultPetId, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : selectedPetTag;
+            var desktopPet = new DesktopPetPreferences
+            {
+                Enabled = DesktopPetEnabledBox.IsChecked == true,
+                AlwaysOnTop = DesktopPetAlwaysOnTopBox.IsChecked == true,
+                Scale = Math.Round(Math.Clamp(DesktopPetScaleBox.Value, 0.5, 3.0), 2),
+                ExpandDirection = expandDirection,
+                PetId = petId
             };
             var profile = _preferences.UserProfile with { DisplayName = displayName, Signature = SignatureBox.Text?.Trim() ?? "" };
             var visionId = Choice(VisionModelBox)?.Id;
             var speechId = Choice(SpeechModelBox)?.Id;
             CaptureTuningDraft();
             var saved = await _api.SaveSettingsAsync(new SaveSettingsRequest(
-                new UpdateClientPreferencesRequest(_preferences.SelectedCharacterId, null, profile, _preferences.DesktopPet, shortcuts, turn, theme, ExplicitFeedbackBox.IsChecked == true),
+                new UpdateClientPreferencesRequest(_preferences.SelectedCharacterId, null, profile, desktopPet, shortcuts, turn, theme, ExplicitFeedbackBox.IsChecked == true),
                 new UpdateAppearanceMediaRequest(_backgroundMediaId, _clearBackground, _userAvatarMediaId, _clearUserAvatar, null, null),
                 new UpdateModelSelectionRequest(textModel.Id, string.IsNullOrEmpty(visionId) ? null : visionId,
                     string.IsNullOrEmpty(speechId) ? null : speechId, HasTuningChanges() ?
@@ -383,6 +518,60 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
         devices.FirstOrDefault(device => !device.IsIntegrated) ?? devices.FirstOrDefault();
 
     private sealed record DeviceChoice(string Id, string Name, int? RecommendedContextSize = null) { public override string ToString() => Name; }
+
+    private void PopulateDesktopPetChoices(string? selectedPetId)
+    {
+        _petRegistry.ReloadCustomPacks();
+        var descriptors = _petRegistry.GetAllDescriptors();
+        DesktopPetProviderBox.ItemsSource = descriptors.Select(d => new ComboBoxItem
+        {
+            Tag = d.Id,
+            Content = $"{d.Name}（{(d.IsBuiltIn ? "内置" : "自定义")}）— {d.Description}"
+        }).ToArray();
+        var resolvedId = _petRegistry.Resolve(selectedPetId).Descriptor.Id;
+        DesktopPetProviderBox.SelectedItem = DesktopPetProviderBox.Items
+            .Cast<ComboBoxItem>().FirstOrDefault(item => string.Equals((string?)item.Tag, resolvedId, StringComparison.OrdinalIgnoreCase))
+            ?? DesktopPetProviderBox.Items.Cast<ComboBoxItem>().FirstOrDefault();
+    }
+
+    private async void ImportCustomPet_Click(object? sender, RoutedEventArgs e)
+    {
+        var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (storage is null) return;
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "选择自定义桌宠图片（透明底 PNG / WebP 效果最佳）",
+            AllowMultiple = false,
+            FileTypeFilter = [FilePickerFileTypes.ImageAll]
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        try
+        {
+            var imported = await _petRegistry.ImportCustomImagePackAsync(path, Path.GetFileNameWithoutExtension(path));
+            PopulateDesktopPetChoices(imported.Id);
+            DesktopPetEnabledBox.IsChecked = true;
+            StatusText.Text = $"已导入自定义桌宠「{imported.Name}」，点击底部「保存设置」即可切换启用";
+        }
+        catch (Exception ex) { StatusText.Text = $"导入桌宠失败：{ex.Message}"; }
+    }
+
+    private void OpenCustomPetFolder_Click(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(_petRegistry.CustomPacksDirectory);
+            Process.Start(new ProcessStartInfo { FileName = _petRegistry.CustomPacksDirectory, UseShellExecute = true });
+        }
+        catch (Exception ex) { StatusText.Text = $"无法打开目录：{ex.Message}"; }
+    }
+
+    private void RefreshCustomPets_Click(object? sender, RoutedEventArgs e)
+    {
+        var current = (DesktopPetProviderBox.SelectedItem as ComboBoxItem)?.Tag as string ?? _preferences?.DesktopPet.PetId;
+        PopulateDesktopPetChoices(current);
+        StatusText.Text = $"已重新扫描自定义桌宠目录（共 {_petRegistry.GetAllDescriptors().Count} 个可用桌宠）";
+    }
 
     private async void ChooseUserAvatar_Click(object? sender, RoutedEventArgs e) => await ChooseImageAsync(true);
     private async void ChooseBackground_Click(object? sender, RoutedEventArgs e) => await ChooseImageAsync(false);

@@ -80,6 +80,8 @@ public sealed record ClientThemePreferences(string ThemeMode, string AccentColor
     double BackgroundBlurRadius, double AvatarSize, double BubbleFontSize, double BubbleMaxWidth, double BubbleSpacing)
 {
     public string MainWindowLayoutMode { get; init; } = MainWindowLayoutModes.Messenger;
+    public string ChatComposerStyle { get; init; } = ChatComposerStyles.Edge;
+    public bool ShowComposerStatusHint { get; init; }
 }
 public sealed record UpdateClientPreferencesRequest(string? SelectedCharacterId, string? ActiveConversationId,
     UserProfilePreferences? UserProfile, DesktopPetPreferences? DesktopPet, ShortcutSettings? Shortcuts,

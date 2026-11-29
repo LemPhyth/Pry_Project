@@ -437,7 +437,9 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
             value.Theme.BackgroundBlurMode, value.Theme.BackgroundBlurRadius, value.Theme.AvatarSize,
             value.Theme.BubbleFontSize, value.Theme.BubbleMaxWidth, value.Theme.BubbleSpacing)
         {
-            MainWindowLayoutMode = value.Theme.MainWindowLayoutMode
+            MainWindowLayoutMode = value.Theme.MainWindowLayoutMode,
+            ChatComposerStyle = value.Theme.ChatComposerStyle,
+            ShowComposerStatusHint = value.Theme.ShowComposerStatusHint
         },
         string.IsNullOrWhiteSpace(value.Theme.BackgroundImagePath) ? null : "/api/v1/appearance/background",
         string.IsNullOrWhiteSpace(value.Theme.UserAvatarPath) ? null : "/api/v1/appearance/user-avatar")
@@ -450,6 +452,8 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
     {
         ThemeMode = value.ThemeMode, AccentColor = value.AccentColor, UseGlassEffects = value.UseGlassEffects,
         MainWindowLayoutMode = value.MainWindowLayoutMode,
+        ChatComposerStyle = value.ChatComposerStyle,
+        ShowComposerStatusHint = value.ShowComposerStatusHint,
         LiveSidebarResize = value.LiveSidebarResize, BackgroundDimOpacity = value.BackgroundDimOpacity,
         BackgroundImageOpacity = value.BackgroundImageOpacity, BackgroundBlurMode = value.BackgroundBlurMode,
         BackgroundBlurRadius = value.BackgroundBlurRadius, AvatarSize = value.AvatarSize,
@@ -550,12 +554,18 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
         if (theme.ThemeMode is not ("system" or "light" or "dark")) throw new ApiValidationException("theme.themeMode", "只支持 system、light 或 dark");
         if (theme.MainWindowLayoutMode is not (MainWindowLayoutModes.Messenger or MainWindowLayoutModes.Card))
             throw new ApiValidationException("theme.mainWindowLayoutMode", "只支持 messenger 或 card");
+        if (theme.ChatComposerStyle is not (ChatComposerStyles.Edge or ChatComposerStyles.Capsule))
+            throw new ApiValidationException("theme.chatComposerStyle", "只支持 edge 或 capsule");
         if (!HexColor().IsMatch(theme.AccentColor)) throw new ApiValidationException("theme.accentColor", "必须是 #RRGGBB 颜色");
         Range(theme.BackgroundDimOpacity, 0, 1, "theme.backgroundDimOpacity"); Range(theme.BackgroundImageOpacity, 0, 1, "theme.backgroundImageOpacity");
         Range(theme.BackgroundBlurRadius, 0, 100, "theme.backgroundBlurRadius"); Range(theme.AvatarSize, 28, 76, "theme.avatarSize");
         Range(theme.BubbleFontSize, 11, 24, "theme.bubbleFontSize"); Range(theme.BubbleMaxWidth, 280, 900, "theme.bubbleMaxWidth");
         Range(theme.BubbleSpacing, 0, 40, "theme.bubbleSpacing");
         Range(value.DesktopPet.Scale, .25, 4, "desktopPet.scale");
+        if (value.DesktopPet.ExpandDirection is not (null or "left" or "right"))
+            throw new ApiValidationException("desktopPet.expandDirection", "只支持 left 或 right");
+        if (value.DesktopPet.PetId is { Length: > 128 })
+            throw new ApiValidationException("desktopPet.petId", "桌宠标识不能超过 128 字符");
         ValidateShortcuts(value.Shortcuts);
         if (value.TurnTakingOverride is { } turn) ValidateTurnTaking(turn);
     }

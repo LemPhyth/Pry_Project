@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Pry.Contracts;
 
 // 线协议与配置存储共用的值类型。它们刻意待在契约程序集里：`Pry.Core` 反过来引用本程序集，
@@ -14,6 +16,12 @@ public static class MainWindowLayoutModes
 {
     public const string Messenger = "messenger";
     public const string Card = "card";
+}
+
+public static class ChatComposerStyles
+{
+    public const string Edge = "edge";
+    public const string Capsule = "capsule";
 }
 
 /// <summary>
@@ -91,6 +99,15 @@ public sealed record DesktopPetPreferences
     public bool Enabled { get; init; }
     public bool AlwaysOnTop { get; init; } = true;
     public double Scale { get; init; } = 1.0;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpandDirection { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PetId { get; init; }
+
+    [JsonIgnore]
+    public bool IsExpandRight => string.Equals(ExpandDirection, "right", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record ModelTuningPreferences

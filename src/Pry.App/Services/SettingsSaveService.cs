@@ -42,7 +42,9 @@ public sealed class SettingsSaveService(PryBackendClient api, Func<string, strin
                 theme.BackgroundBlurMode, theme.BackgroundBlurRadius, theme.AvatarSize,
                 theme.BubbleFontSize, theme.BubbleMaxWidth, theme.BubbleSpacing)
             {
-                MainWindowLayoutMode = theme.MainWindowLayoutMode
+                MainWindowLayoutMode = theme.MainWindowLayoutMode,
+                ChatComposerStyle = theme.ChatComposerStyle,
+                ShowComposerStatusHint = theme.ShowComposerStatusHint
             });
     }
 
@@ -74,7 +76,9 @@ public sealed class SettingsSaveService(PryBackendClient api, Func<string, strin
                 BubbleFontSize = serverTheme.BubbleFontSize,
                 BubbleMaxWidth = serverTheme.BubbleMaxWidth,
                 BubbleSpacing = serverTheme.BubbleSpacing,
-                MainWindowLayoutMode = serverTheme.MainWindowLayoutMode
+                MainWindowLayoutMode = serverTheme.MainWindowLayoutMode,
+                ChatComposerStyle = serverTheme.ChatComposerStyle,
+                ShowComposerStatusHint = serverTheme.ShowComposerStatusHint
             }
         };
     }

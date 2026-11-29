@@ -17,30 +17,41 @@ internal sealed class ProactiveSettingsPanel : UserControl
     private readonly CheckBox _quiet = new() { Content = "启用安静时段" };
     private readonly NumericUpDown _idle = new(), _interval = new(), _limit = new();
     private readonly TextBox _zone = new(), _start = new(), _end = new();
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Foreground = PryVisualTheme.Get("Muted") };
     private readonly Border _error = new() { IsVisible = false };
+
     public ProactiveSettingsPanel(PryBackendClient api, string character, string room, bool narrator = false)
     {
         _api = api; _character = character; _room = room;
-        var form = new StackPanel { Spacing = 24, Margin = new Thickness(24), MaxWidth = 800 };
-        var contact = new StackPanel { Spacing = 16, Children = {
-            PryUi.Heading("联系节奏"), PryUi.Hint(narrator
-                ? "设置应用于当前角色及会话。它允许已登记的稍后续聊在到期后评估；仍须你空闲、模型已加载且不在安静时段，不保证发送。"
-                : "设置应用于当前角色及会话。角色会在你空闲时，使用已加载的聊天模型发起话题。"),
-            _enabled, PryUi.Field("空闲多久后可以联系（秒）", _idle),
-            PryUi.Field("两次尝试的最短间隔（秒）", _interval), PryUi.Field(narrator ? "每日叙事评估尝试上限" : "每日最多消息数", _limit) } };
-        var quiet = new StackPanel { Spacing = 16, Children = { PryUi.Heading("安静时段"), _quiet, PryUi.Field("时区", _zone) } };
-        var times = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 16 };
+        var form = new StackPanel { Spacing = 18, Margin = new Thickness(0, 0, 0, 16), MaxWidth = 840 };
+        var contact = new StackPanel
+        {
+            Spacing = 14,
+            Children =
+            {
+                PryUi.Heading("主动联系节奏"),
+                PryUi.Hint(narrator
+                    ? "设置应用于当前角色及会话。它允许已登记的稍后续聊在到期后评估；仍须你空闲、模型已加载且不在安静时段，不保证发送。"
+                    : "设置应用于当前角色及会话。角色会在你空闲时，使用已加载的聊天模型发起话题。"),
+                _enabled,
+                PryUi.Field("空闲多久后可以联系（秒）", _idle),
+                PryUi.Field("两次尝试的最短间隔（秒）", _interval),
+                PryUi.Field(narrator ? "每日叙事评估尝试上限" : "每日最多消息数", _limit)
+            }
+        };
+        var quiet = new StackPanel { Spacing = 14, Children = { PryUi.Heading("安静时段"), _quiet, PryUi.Field("时区", _zone) } };
+        var times = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 14 };
         times.Children.Add(PryUi.Field("开始（HH:mm）", _start));
         var end = PryUi.Field("结束（HH:mm）", _end); Grid.SetColumn(end, 1); times.Children.Add(end);
         quiet.Children.Add(times);
-        form.Children.Add(PryUi.Section(contact)); form.Children.Add(PryUi.Section(quiet));
+        form.Children.Add(PryUi.Section(contact));
+        form.Children.Add(PryUi.Section(quiet));
         if (narrator)
         {
             form.Children.Add(PryUi.Section(new NarrativeLifeSettingsPanel(api, character)));
             form.Children.Add(PryUi.Section(new ApiCallSettingsPanel(api)));
         }
-        var save = new Button { Content = "保存主动话题设置", Classes = { "primary" } };
+        var save = new Button { Content = "保存主动话题设置", Classes = { "primary" }, CornerRadius = new CornerRadius(15) };
         var reload = new Button { Content = "重新读取策略与状态" };
         reload.Click += async (_, _) => await LoadAsync();
         save.Click += async (_, _) =>
@@ -60,13 +71,13 @@ internal sealed class ProactiveSettingsPanel : UserControl
             catch (Exception ex) { _status.Text = "主动联系设置未确认；请重新读取后核对，未修改后台 API 许可。"; ShowError(ex); }
             finally { save.IsEnabled = true; }
         };
-        _status.Foreground = PryVisualTheme.Get("Muted"); _status.FontSize = 13;
         var actions = PryUi.Actions(reload, save); actions.HorizontalAlignment = HorizontalAlignment.Right;
-        var footer = PryUi.Footer(new StackPanel { Spacing = 8, Children = { _status, _error, actions } });
-        var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Children = { new ScrollViewer { Content = form }, footer } };
-        Grid.SetRow(footer, 1); Content = root;
+        var footer = PryUi.Section(new StackPanel { Spacing = 8, Children = { _status, _error, actions } });
+        form.Children.Add(footer);
+        Content = new ScrollViewer { Content = form };
         AttachedToVisualTree += async (_, _) => await LoadAsync();
     }
+
     private async Task LoadAsync()
     {
         try

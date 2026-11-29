@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -21,30 +22,42 @@ internal sealed class ApiCallSettingsPanel : UserControl
     private readonly CheckBox _allow = new() { Content = "允许此模型在后台调用 API（可能计费）", IsEnabled = false };
     private readonly NumericUpDown _limit = new() { Minimum = 1, Maximum = 1000, Increment = 1, FormatString = "0", IsEnabled = false };
     private readonly Button _reload = new() { Content = "重新读取许可与用量" }, _save = new() { Content = "仅保存后台 API 许可与上限", IsEnabled = false };
-    private readonly StackPanel _recent = new() { Spacing = 12 };
+    private readonly StackPanel _recent = new() { Spacing = 8 };
     private readonly Border _error = new() { IsVisible = false };
 
     public ApiCallSettingsPanel(PryBackendClient api)
     {
         _api = api;
+        _save.Classes.Add("primary");
+        _save.CornerRadius = new CornerRadius(15);
         _models.SelectionChanged += async (_, _) =>
         {
             if (!_busy && _models.SelectedItem is ComboBoxItem { Tag: ModelProfileResponse model }) await SelectModelAsync(model.Id);
         };
         _reload.Click += async (_, _) => await LoadAsync();
         _save.Click += async (_, _) => await SaveAsync();
-        Content = new StackPanel { Spacing = 16, Children = {
-            PryUi.Heading("后台 API 许可与调用记录"), PryUi.Field("查看模型许可（不会切换运行模型）", _models), _model,
-            PryUi.Hint("此许可控制后台主动评估与独立生活调用，与向本房间主动发送消息的许可分别保存；已手动启用的记忆向量检索不受后台主动次数限制。"),
-            _allow, PryUi.Field("每日后台 API 尝试上限（1–1000）", _limit),
-            _period, _summary,
-            new Expander { Header = "近期调用（最多 20 项，可能跨日；不是本日全量）", Content = _recent },
-            _status, _error, PryUi.Actions(_reload, _save)
-        } };
+        var usageBox = PryUi.InsetCard(new StackPanel { Spacing = 6, Children = { _model, _period, _summary } });
+        Content = new StackPanel
+        {
+            Spacing = 14,
+            Children =
+            {
+                PryUi.Heading("后台 API 许可与调用记录"),
+                PryUi.Hint("此许可控制后台主动评估与独立生活调用，与向本房间主动发送消息的许可分别保存；已手动启用的记忆向量检索不受后台主动次数限制。"),
+                PryUi.Field("查看模型许可（不会切换运行模型）", _models),
+                usageBox,
+                _allow,
+                PryUi.Field("每日后台 API 尝试上限（1–1000）", _limit),
+                new Expander { Header = "近期调用（最多 20 项，可能跨日；不是本日全量）", Content = PryUi.InsetCard(_recent) },
+                _status,
+                _error,
+                PryUi.Actions(_reload, _save)
+            }
+        };
         AttachedToVisualTree += async (_, _) => await LoadAsync();
     }
 
-    private static TextBlock Text(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap };
+    private static TextBlock Text(string value) => new() { Text = value, TextWrapping = TextWrapping.Wrap, FontSize = 12.5, LineHeight = 19, Foreground = PryVisualTheme.Get("Muted") };
 
     private async Task LoadAsync()
     {
@@ -60,8 +73,11 @@ internal sealed class ApiCallSettingsPanel : UserControl
             if (revision != _loadRevision) return;
             var model = models.FirstOrDefault(m => m.Id == _requestedModelId) ?? models.FirstOrDefault(m => m.SelectedForText)
                 ?? models.FirstOrDefault(m => m.SelectedForEmbedding) ?? models.FirstOrDefault();
-            var choices = models.Select(m => new ComboBoxItem { Tag = m,
-                Content = $"{m.DisplayName} · {m.Provider}" + (m.SelectedForText ? " · 当前文字" : "") + (m.SelectedForEmbedding ? " · 当前向量" : "") }).ToArray();
+            var choices = models.Select(m => new ComboBoxItem
+            {
+                Tag = m,
+                Content = $"{m.DisplayName} · {m.Provider}" + (m.SelectedForText ? " · 当前文字" : "") + (m.SelectedForEmbedding ? " · 当前向量" : "")
+            }).ToArray();
             _models.ItemsSource = choices; _models.SelectedItem = choices.FirstOrDefault(c => ((ModelProfileResponse)c.Tag!).Id == model?.Id);
             _policy = null; _modelId = model?.Id; _recent.Children.Clear(); _period.Text = ""; _summary.Text = "";
             if (model is null)

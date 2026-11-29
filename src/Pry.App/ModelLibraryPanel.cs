@@ -3,10 +3,10 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Pry.App.Services;
 using Pry.Client;
 using Pry.Contracts;
 using Pry.Core.Models;
-using Pry.App.Services;
 
 namespace Pry.App;
 
@@ -31,18 +31,26 @@ internal sealed class ModelLibraryPanel : UserControl
             false, 65536, 4096, 0.7, false, ["network", "openrouter"]),
     ];
 
+    private enum CatalogViewMode { Cards, Table }
+
     private readonly PryBackendClient _api;
     private IReadOnlyList<ModelProfileResponse> _models;
-    private readonly StackPanel _rows = new() { Spacing = 10 };
+    private readonly ContentControl _catalogHost = new();
     private readonly Border _editorCard;
     private readonly StackPanel _editor = new() { Spacing = 12 };
-    private readonly TextBox _search = new() { Watermark = "搜索模型名称、标识或标签" };
-    private readonly ComboBox _source = new() { ItemsSource = new[] { "全部来源", "外接 API", "内置本地", "本地发现" }, SelectedIndex = 0 };
-    private readonly ComboBox _purpose = new() { ItemsSource = new[] { "全部用途", "聊天", "视觉", "记忆检索" }, SelectedIndex = 0 };
+    private readonly TextBox _search = new() { Watermark = "搜索模型名称、ID 或标签…", MinHeight = 32 };
+    private readonly ComboBox _source = new() { ItemsSource = new[] { "全部来源", "外接 API", "内置本地", "本地发现" }, SelectedIndex = 0, MinWidth = 114, MinHeight = 32 };
+    private readonly ComboBox _purpose = new() { ItemsSource = new[] { "全部用途", "聊天", "视觉", "记忆检索" }, SelectedIndex = 0, MinWidth = 114, MinHeight = 32 };
+    private readonly Button _viewCardsBtn;
+    private readonly Button _viewTableBtn;
+    private readonly TextBlock _summaryStats = Text("");
     private readonly ComboBox _embedding = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly CheckBox _enabled = new() { Content = "启用语义记忆检索" };
     private readonly TextBlock _embeddingStatus = Text("正在读取记忆索引状态…"), _status = Text("");
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly HashSet<string> _editingTagIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _confirmDeleteIds = new(StringComparer.Ordinal);
+    private CatalogViewMode _viewMode = CatalogViewMode.Cards;
     private bool _polling, _embeddingLoaded;
     private string? _activeTextModelId;
 
@@ -58,7 +66,7 @@ internal sealed class ModelLibraryPanel : UserControl
         _editorCard = new Border
         {
             IsVisible = false,
-            Background = PryVisualTheme.Get("Panel"),
+            Background = PryVisualTheme.Get("Sidebar"),
             BorderBrush = PryVisualTheme.Get("Accent"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(14),
@@ -66,10 +74,10 @@ internal sealed class ModelLibraryPanel : UserControl
             Child = _editor
         };
 
-        // 1. Top prominent External API Quick-Connect + Model Library card
-        var quickConnect = new StackPanel { Spacing = 14 };
+        // 1. External API Quick-Connect
+        var quickConnect = new StackPanel { Spacing = 12 };
         quickConnect.Children.Add(PryUi.Heading("外接 API 快捷接入"));
-        quickConnect.Children.Add(PryUi.Hint("选择常用服务商一键填好接口地址，只需粘贴 API Key 即可加密保存到本机并启用（支持任何 OpenAI 兼容接口）。"));
+        quickConnect.Children.Add(PryUi.Hint("选择常用服务商一键填好接口地址，粘贴 API Key 即可加密保存到本机并启用（支持任何 OpenAI 兼容接口）。"));
 
         var presetWrap = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var preset in Presets)
@@ -78,8 +86,8 @@ internal sealed class ModelLibraryPanel : UserControl
             {
                 Content = $"+ {preset.Label}",
                 Margin = new Thickness(0, 0, 8, 8),
-                Padding = new Thickness(14, 7),
-                CornerRadius = new CornerRadius(18)
+                Padding = new Thickness(14, 6),
+                CornerRadius = new CornerRadius(16)
             };
             btn.Click += (_, _) => EditNetwork(null, preset);
             presetWrap.Children.Add(btn);
@@ -89,8 +97,8 @@ internal sealed class ModelLibraryPanel : UserControl
             Content = "+ 自定义 OpenAI 兼容 API",
             Classes = { "primary" },
             Margin = new Thickness(0, 0, 8, 8),
-            Padding = new Thickness(14, 7),
-            CornerRadius = new CornerRadius(18)
+            Padding = new Thickness(14, 6),
+            CornerRadius = new CornerRadius(16)
         };
         customBtn.Click += (_, _) => EditNetwork(null, null);
         presetWrap.Children.Add(customBtn);
@@ -99,24 +107,49 @@ internal sealed class ModelLibraryPanel : UserControl
         quickConnect.Children.Add(_status);
         quickConnect.Children.Add(_editorCard);
 
-        // 2. Model Catalog card
-        var catalog = new StackPanel { Spacing = 14 };
-        catalog.Children.Add(PryUi.Heading("已配置模型列表"));
-        catalog.Children.Add(PryUi.Hint("管理本地模型与已接入的外接 API，支持一键切换当前聊天模型。"));
-        catalog.Children.Add(_search);
-        var scan = ActionButton("扫描本地模型", async () =>
+        // 2. Redesigned Model Catalog Dashboard (2-Column Card Grid / Compact Table)
+        _viewCardsBtn = MakeViewChip("卡片视图", () => SetViewMode(CatalogViewMode.Cards));
+        _viewTableBtn = MakeViewChip("紧凑表格", () => SetViewMode(CatalogViewMode.Table));
+        var scan = ActionButton("↻ 扫描本地模型", async () =>
         {
             var result = await _api.ScanModelsAsync();
             UpdateModels(result.Models);
             _status.Text = $"本地扫描完成，新增 {result.AddedCount} 个模型";
         });
-        _source.MinWidth = 128;
-        _purpose.MinWidth = 128;
-        catalog.Children.Add(PryUi.Actions(_source, _purpose, scan));
-        catalog.Children.Add(_rows);
+        scan.Height = 32;
+        scan.MinHeight = 32;
+        scan.Margin = new Thickness(0);
 
-        // 3. Semantic Memory (Embedding) card — placed cleanly below model management
-        var memory = new StackPanel { Spacing = 14 };
+        var catalogHead = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 12,
+            Children =
+            {
+                new StackPanel { Spacing = 2, Children = { PryUi.Heading("模型库总览"), _summaryStats } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { _viewCardsBtn, _viewTableBtn } }
+            }
+        };
+        Grid.SetColumn(catalogHead.Children[1], 1);
+
+        var filterBar = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"),
+            ColumnSpacing = 8,
+            Children = { _search, _source, _purpose, scan }
+        };
+        Grid.SetColumn(_source, 1);
+        Grid.SetColumn(_purpose, 2);
+        Grid.SetColumn(scan, 3);
+
+        var catalog = new StackPanel
+        {
+            Spacing = 14,
+            Children = { catalogHead, filterBar, _catalogHost }
+        };
+
+        // 3. Semantic Memory (Embedding)
+        var memory = new StackPanel { Spacing = 12 };
         memory.Children.Add(PryUi.Heading("语义记忆检索（Embedding）"));
         memory.Children.Add(PryUi.Hint("可选增强：用 Embedding 帮助角色按语义查找相关记忆，不负责生成聊天回复。"));
         memory.Children.Add(_enabled);
@@ -134,14 +167,14 @@ internal sealed class ModelLibraryPanel : UserControl
 
         Content = new StackPanel
         {
-            Spacing = 20,
+            Spacing = 18,
             Children = { PryUi.Section(quickConnect), PryUi.Section(catalog), PryUi.Section(memory) }
         };
 
         _search.TextChanged += (_, _) => Render();
         _source.SelectionChanged += (_, _) => Render();
         _purpose.SelectionChanged += (_, _) => Render();
-        Render();
+        SetViewMode(CatalogViewMode.Cards);
         PopulateEmbedding();
         AttachedToVisualTree += async (_, _) => { await PollEmbeddingAsync(); _timer.Start(); };
         DetachedFromVisualTree += (_, _) => _timer.Stop();
@@ -157,27 +190,37 @@ internal sealed class ModelLibraryPanel : UserControl
         Render();
     }
 
-    private static TextBlock Text(string value, double size = 13) => new()
+    private void SetViewMode(CatalogViewMode mode)
     {
-        Text = value, FontSize = size,
-        FontWeight = size >= 16 ? FontWeight.SemiBold : FontWeight.Normal,
-        Foreground = PryVisualTheme.Get(size >= 16 ? "Text" : "Muted"),
-        TextWrapping = TextWrapping.Wrap, LineHeight = size >= 16 ? 24 : 20
-    };
+        _viewMode = mode;
+        _viewCardsBtn.Classes.Set("primary", mode == CatalogViewMode.Cards);
+        _viewTableBtn.Classes.Set("primary", mode == CatalogViewMode.Table);
+        Render();
+    }
 
-    private static Border Badge(string text, bool highlight = false) => new()
+    private static Button MakeViewChip(string text, Action action)
     {
-        Background = PryVisualTheme.Get(highlight ? "BadgeSurface" : "Button"),
-        CornerRadius = new CornerRadius(10),
-        Padding = new Thickness(9, 3),
-        Margin = new Thickness(0, 0, 6, 0),
-        Child = new TextBlock
+        var b = new Button
         {
-            Text = text,
-            FontSize = 11,
-            FontWeight = highlight ? FontWeight.SemiBold : FontWeight.Normal,
-            Foreground = PryVisualTheme.Get(highlight ? "BadgeText" : "Muted")
-        }
+            Content = text,
+            Height = 28,
+            MinHeight = 28,
+            Padding = new Thickness(12, 0),
+            CornerRadius = new CornerRadius(14),
+            FontSize = 12
+        };
+        b.Click += (_, _) => action();
+        return b;
+    }
+
+    private static TextBlock Text(string value, double size = 12.5) => new()
+    {
+        Text = value,
+        FontSize = size,
+        FontWeight = size >= 15.5 ? FontWeight.SemiBold : FontWeight.Normal,
+        Foreground = PryVisualTheme.Get(size >= 15.5 ? "Text" : "Muted"),
+        TextWrapping = TextWrapping.Wrap,
+        LineHeight = size >= 15.5 ? 23 : 19
     };
 
     private Button ActionButton(string label, Func<Task> action, bool primary = false)
@@ -253,116 +296,361 @@ internal sealed class ModelLibraryPanel : UserControl
         _ => "本地发现"
     };
 
-    private void Render()
-    {
-        _rows.Children.Clear();
-        var ordered = _models
+    private ModelProfileResponse[] FilteredModels() =>
+        _models
             .OrderByDescending(m => m.Id == _activeTextModelId)
             .ThenByDescending(m => m.Source == "network")
-            .ThenBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase);
+            .ThenBy(m => m.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+            .Where(x =>
+                (_source.SelectedIndex == 0 || Source(x.Source) == _source.SelectedItem?.ToString()) &&
+                (_purpose.SelectedIndex switch
+                {
+                    1 => x.Capabilities.Text,
+                    2 => x.Capabilities.Vision,
+                    3 => x.Capabilities.Embeddings,
+                    _ => true
+                }) &&
+                $"{x.DisplayName} {x.ModelName} {string.Join(' ', x.Tags)}".Contains(_search.Text ?? "", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
 
-        foreach (var model in ordered.Where(x =>
-                     (_source.SelectedIndex == 0 || Source(x.Source) == _source.SelectedItem?.ToString()) &&
-                     (_purpose.SelectedIndex switch
-                     {
-                         1 => x.Capabilities.Text,
-                         2 => x.Capabilities.Vision,
-                         3 => x.Capabilities.Embeddings,
-                         _ => true
-                     }) &&
-                     $"{x.DisplayName} {x.ModelName} {string.Join(' ', x.Tags)}".Contains(_search.Text ?? "", StringComparison.OrdinalIgnoreCase)))
+    private void Render()
+    {
+        var visible = FilteredModels();
+        var apiCount = _models.Count(m => m.Source == "network");
+        var localCount = _models.Count - apiCount;
+        var activeName = _models.FirstOrDefault(m => m.Id == _activeTextModelId)?.DisplayName ?? "未选择";
+        _summaryStats.Text = $"共 {_models.Count} 个模型（外接 API {apiCount} · 本地 {localCount}）· 当前使用：{activeName}";
+
+        if (visible.Length == 0)
         {
-            var isCurrent = model.Id == _activeTextModelId;
-            var cardContent = new StackPanel { Spacing = 8 };
+            _catalogHost.Content = PryUi.InsetCard(Text("没有符合条件的模型。可调整筛选、扫描本地模型或点击上方预设快捷接入外接 API。"));
+            return;
+        }
 
-            var header = new WrapPanel { Orientation = Orientation.Horizontal };
-            header.Children.Add(new TextBlock
-            {
-                Text = model.DisplayName,
-                FontSize = 15,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = PryVisualTheme.Get("Text"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 0)
-            });
-            header.Children.Add(Badge(Source(model.Source), highlight: model.Source == "network"));
-            if (isCurrent) header.Children.Add(Badge("当前聊天模型", highlight: true));
-            cardContent.Children.Add(header);
+        _catalogHost.Content = _viewMode == CatalogViewMode.Cards
+            ? BuildCardGrid(visible)
+            : BuildCompactTable(visible);
+    }
 
-            var availability = model.Source == "network"
-                ? (model.HasApiKey ? "密钥已本机加密保存" : "未填写密钥（请点编辑填入 Key，或配置环境变量）")
-                : (model.Available ? "本地文件就绪" : "文件不可用，请恢复后重新扫描");
-            var caps = string.Join(" / ", new[]
-            {
-                model.Capabilities.Text ? "聊天" : null,
-                model.Capabilities.Vision ? "视觉" : null,
-                model.Capabilities.Embeddings ? "记忆检索" : null
-            }.Where(x => x is not null));
-            cardContent.Children.Add(Text($"{model.ModelName}  ·  {caps}  ·  {availability}"));
+    private Control BuildCardGrid(ModelProfileResponse[] models)
+    {
+        var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var model in models)
+            wrap.Children.Add(BuildModelCard(model));
+        return wrap;
+    }
 
-            var actionControls = new List<Control>();
-            if (model.Capabilities.Text && model.Available && !isCurrent)
+    private Border BuildModelCard(ModelProfileResponse model)
+    {
+        var isCurrent = model.Id == _activeTextModelId;
+        var isReady = model.Source == "network" ? model.HasApiKey : model.Available;
+
+        // Top Title + Status Badges
+        var titleText = new TextBlock
+        {
+            Text = model.DisplayName,
+            FontSize = 14.5,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = PryVisualTheme.Get("Text"),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        var badges = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        if (isCurrent) badges.Children.Add(PryUi.PillBadge("当前使用", highlight: true));
+        badges.Children.Add(PryUi.PillBadge(Source(model.Source), highlight: model.Source == "network"));
+
+        var topRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
+        topRow.Children.Add(titleText);
+        Grid.SetColumn(badges, 1);
+        topRow.Children.Add(badges);
+
+        // Sub-line: Model ID + Ready Indicator
+        var statusColor = isReady ? PryVisualTheme.Get("Online") : PryVisualTheme.Get("Warning");
+        var statusText = model.Source == "network"
+            ? (model.HasApiKey ? "本机密钥就绪" : "未填 Key")
+            : (model.Available ? "本地就绪" : "文件缺失");
+
+        var metaRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
+        metaRow.Children.Add(new TextBlock
+        {
+            Text = model.ModelName,
+            FontSize = 12,
+            Foreground = PryVisualTheme.Get("Muted"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var statusChip = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
             {
-                var useBtn = new Button { Content = "设为当前聊天模型", Classes = { "primary" }, Margin = new Thickness(0, 0, 8, 4) };
-                useBtn.Click += (_, _) =>
+                new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = statusColor, VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = statusText, FontSize = 11.5, Foreground = PryVisualTheme.Get("Muted") }
+            }
+        };
+        Grid.SetColumn(statusChip, 1);
+        metaRow.Children.Add(statusChip);
+
+        // Capability & Tag Chips (compact, scannable — no bulky Expanders!)
+        var chips = new WrapPanel { Orientation = Orientation.Horizontal };
+        if (model.Capabilities.Text) chips.Children.Add(MiniChip("聊天"));
+        if (model.Capabilities.Vision) chips.Children.Add(MiniChip("视觉"));
+        if (model.Capabilities.Embeddings) chips.Children.Add(MiniChip("记忆检索"));
+        foreach (var tag in model.Tags.Take(3))
+            chips.Children.Add(MiniChip($"#{tag}", muted: true));
+
+        // Action Bar
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal };
+        if (model.Capabilities.Text && model.Available && !isCurrent)
+        {
+            var useBtn = MakeCardAction("设为当前", primary: true, () => ActivateModel(model));
+            actions.Children.Add(useBtn);
+        }
+        if (model.Source == "network")
+        {
+            actions.Children.Add(MakeCardAction("编辑 / Key", primary: false, () => EditNetwork(model, null)));
+            var confirming = _confirmDeleteIds.Contains(model.Id);
+            var delBtn = MakeCardAction(confirming ? "确认删除" : "删除", primary: false, async () =>
+            {
+                if (!confirming)
                 {
-                    _activeTextModelId = model.Id;
+                    _confirmDeleteIds.Add(model.Id);
                     Render();
-                    ModelActivated?.Invoke(model);
-                    _status.Text = $"已选为当前文字模型：{model.DisplayName}（点击底部「保存设置」或立即生效）";
-                };
-                actionControls.Add(useBtn);
-            }
-            if (model.Source == "network")
-            {
-                var edit = new Button { Content = "编辑配置 / API Key", Margin = new Thickness(0, 0, 8, 4) };
-                edit.Click += (_, _) => EditNetwork(model, null);
-                var remove = ActionButton("确认删除", async () =>
-                {
-                    await _api.DeleteNetworkModelAsync(model.Id);
-                    UpdateModels(_models.Where(x => x.Id != model.Id).ToArray());
-                    _status.Text = $"已删除外接 API 配置：{model.DisplayName}";
-                });
-                remove.Classes.Add("danger");
-                actionControls.Add(edit);
-                actionControls.Add(new Expander { Header = "删除…", Content = remove });
-            }
+                    return;
+                }
+                _confirmDeleteIds.Remove(model.Id);
+                await DeleteNetworkModelAsync(model);
+            }, danger: true);
+            actions.Children.Add(delBtn);
+        }
+        var editingTags = _editingTagIds.Contains(model.Id);
+        actions.Children.Add(MakeCardAction(editingTags ? "收起标签" : "标签", primary: false, () =>
+        {
+            if (!_editingTagIds.Add(model.Id)) _editingTagIds.Remove(model.Id);
+            Render();
+        }));
 
-            var tags = new TextBox { Text = string.Join(", ", model.Tags), Watermark = "标签，用逗号分隔" };
-            var tagSave = ActionButton("保存标签", async () =>
+        var body = new StackPanel
+        {
+            Spacing = 9,
+            Children = { topRow, metaRow, chips, actions }
+        };
+
+        if (editingTags)
+        {
+            var tagBox = new TextBox { Text = string.Join(", ", model.Tags), Watermark = "逗号分隔标签", MinHeight = 30, FontSize = 12 };
+            var saveTagBtn = MakeCardAction("保存标签", primary: true, async () =>
             {
-                var updated = await _api.UpdateModelTagsAsync(model.Id, new UpdateModelTagsRequest(Tags(tags.Text)));
+                var updated = await _api.UpdateModelTagsAsync(model.Id, new UpdateModelTagsRequest(Tags(tagBox.Text)));
+                _editingTagIds.Remove(model.Id);
                 UpdateModels(_models.Select(x => x.Id == updated.Id ? updated : x).ToArray());
                 _status.Text = "标签已保存";
             });
-            if (actionControls.Count > 0) cardContent.Children.Add(PryUi.Actions(actionControls.ToArray()));
-            cardContent.Children.Add(new Expander
-            {
-                Header = model.Tags.Count == 0 ? "标签管理" : "标签：" + string.Join(" · ", model.Tags.Take(4)),
-                Content = new StackPanel { Spacing = 8, Margin = new Thickness(0, 6, 0, 0), Children = { tags, tagSave } }
-            });
+            var tagRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
+            tagRow.Children.Add(tagBox);
+            Grid.SetColumn(saveTagBtn, 1);
+            tagRow.Children.Add(saveTagBtn);
+            body.Children.Add(tagRow);
+        }
 
-            _rows.Children.Add(new Border
+        return new Border
+        {
+            Width = 376,
+            Margin = new Thickness(0, 0, 12, 12),
+            Padding = new Thickness(15, 13),
+            CornerRadius = new CornerRadius(14),
+            Background = PryVisualTheme.Get(isCurrent ? "Selection" : "Sidebar"),
+            BorderBrush = PryVisualTheme.Get(isCurrent ? "Accent" : "Border"),
+            BorderThickness = new Thickness(isCurrent ? 1.5 : 1),
+            Child = body
+        };
+    }
+
+    private Control BuildCompactTable(ModelProfileResponse[] models)
+    {
+        var head = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,84,96,90,174"),
+            ColumnSpacing = 8,
+            Margin = new Thickness(12, 8)
+        };
+        head.Children.Add(TableHeader("模型名称 / ID"));
+        var h1 = TableHeader("来源"); Grid.SetColumn(h1, 1); head.Children.Add(h1);
+        var h2 = TableHeader("能力"); Grid.SetColumn(h2, 2); head.Children.Add(h2);
+        var h3 = TableHeader("状态"); Grid.SetColumn(h3, 3); head.Children.Add(h3);
+        var h4 = TableHeader("操作", HorizontalAlignment.Right); Grid.SetColumn(h4, 4); head.Children.Add(h4);
+
+        var rows = new StackPanel { Spacing = 0 };
+        rows.Children.Add(new Border
+        {
+            Background = PryVisualTheme.Get("Sidebar"),
+            BorderBrush = PryVisualTheme.Get("Border"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = head
+        });
+
+        foreach (var model in models)
+        {
+            var isCurrent = model.Id == _activeTextModelId;
+            var isReady = model.Source == "network" ? model.HasApiKey : model.Available;
+            var caps = string.Join("/", new[]
             {
-                Padding = new Thickness(16),
-                CornerRadius = new CornerRadius(12),
-                Background = PryVisualTheme.Get(isCurrent ? "Selection" : "Panel"),
-                BorderBrush = PryVisualTheme.Get(isCurrent ? "Accent" : "Border"),
-                BorderThickness = new Thickness(1),
-                Child = cardContent
+                model.Capabilities.Text ? "聊" : null,
+                model.Capabilities.Vision ? "图" : null,
+                model.Capabilities.Embeddings ? "忆" : null
+            }.Where(x => x is not null));
+
+            var nameCol = new StackPanel
+            {
+                Spacing = 1,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new TextBlock { Text = isCurrent ? $"★ {model.DisplayName}" : model.DisplayName, FontSize = 13, FontWeight = isCurrent ? FontWeight.Bold : FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+                    new TextBlock { Text = model.ModelName, FontSize = 11, Foreground = PryVisualTheme.Get("Muted"), TextTrimming = TextTrimming.CharacterEllipsis }
+                }
+            };
+
+            var ops = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            if (model.Capabilities.Text && model.Available && !isCurrent)
+                ops.Children.Add(MakeCardAction("启用", primary: true, () => ActivateModel(model), compact: true));
+            if (model.Source == "network")
+            {
+                ops.Children.Add(MakeCardAction("编辑", primary: false, () => EditNetwork(model, null), compact: true));
+                var confirming = _confirmDeleteIds.Contains(model.Id);
+                ops.Children.Add(MakeCardAction(confirming ? "确认" : "删", primary: false, async () =>
+                {
+                    if (!confirming) { _confirmDeleteIds.Add(model.Id); Render(); return; }
+                    _confirmDeleteIds.Remove(model.Id);
+                    await DeleteNetworkModelAsync(model);
+                }, danger: true, compact: true));
+            }
+
+            var grid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,84,96,90,174"),
+                ColumnSpacing = 8,
+                Margin = new Thickness(12, 8)
+            };
+            grid.Children.Add(nameCol);
+            var srcCell = new TextBlock { Text = Source(model.Source), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = PryVisualTheme.Get("Muted") };
+            Grid.SetColumn(srcCell, 1); grid.Children.Add(srcCell);
+            var capCell = new TextBlock { Text = caps, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(capCell, 2); grid.Children.Add(capCell);
+            var stCell = new TextBlock { Text = isReady ? "就绪" : "待配置", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = isReady ? PryVisualTheme.Get("Online") : PryVisualTheme.Get("Warning") };
+            Grid.SetColumn(stCell, 3); grid.Children.Add(stCell);
+            Grid.SetColumn(ops, 4); grid.Children.Add(ops);
+
+            rows.Children.Add(new Border
+            {
+                Background = isCurrent ? PryVisualTheme.Get("Selection") : Brushes.Transparent,
+                BorderBrush = PryVisualTheme.Get("Border"),
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Child = grid
             });
         }
-        if (_rows.Children.Count == 0)
-            _rows.Children.Add(Text("没有符合条件的模型。可调整筛选、扫描本地模型或点击上方预设快捷接入外接 API。"));
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            ClipToBounds = true,
+            Background = PryVisualTheme.Get("Card"),
+            BorderBrush = PryVisualTheme.Get("Border"),
+            BorderThickness = new Thickness(1),
+            Child = rows
+        };
+    }
+
+    private void ActivateModel(ModelProfileResponse model)
+    {
+        _activeTextModelId = model.Id;
+        Render();
+        ModelActivated?.Invoke(model);
+        _status.Text = $"已选为当前文字模型：{model.DisplayName}";
+    }
+
+    private async Task DeleteNetworkModelAsync(ModelProfileResponse model)
+    {
+        try
+        {
+            await _api.DeleteNetworkModelAsync(model.Id);
+            UpdateModels(_models.Where(x => x.Id != model.Id).ToArray());
+            _status.Text = $"已删除外接 API 配置：{model.DisplayName}";
+        }
+        catch (Exception ex) { _status.Text = $"删除失败：{ex.Message}"; }
+    }
+
+    private static TextBlock TableHeader(string text, HorizontalAlignment align = HorizontalAlignment.Left) => new()
+    {
+        Text = text,
+        FontSize = 11.5,
+        FontWeight = FontWeight.SemiBold,
+        Foreground = PryVisualTheme.Get("Muted"),
+        HorizontalAlignment = align,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private static Border MiniChip(string label, bool muted = false) => new()
+    {
+        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(7, 2),
+        Margin = new Thickness(0, 0, 5, 4),
+        Background = PryVisualTheme.Get(muted ? "Card" : "BadgeSurface"),
+        BorderBrush = PryVisualTheme.Get("Border"),
+        BorderThickness = new Thickness(muted ? 1 : 0),
+        Child = new TextBlock
+        {
+            Text = label,
+            FontSize = 11,
+            Foreground = PryVisualTheme.Get(muted ? "Muted" : "BadgeText")
+        }
+    };
+
+    private static Button MakeCardAction(string label, bool primary, Action onClick, bool danger = false, bool compact = false)
+    {
+        var btn = new Button
+        {
+            Content = label,
+            Height = compact ? 26 : 28,
+            MinHeight = compact ? 26 : 28,
+            Padding = compact ? new Thickness(9, 0) : new Thickness(11, 0),
+            CornerRadius = new CornerRadius(12),
+            FontSize = 11.5,
+            Margin = compact ? new Thickness(0) : new Thickness(0, 0, 6, 4)
+        };
+        if (primary) btn.Classes.Add("primary");
+        if (danger) btn.Classes.Add("danger");
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    private static Button MakeCardAction(string label, bool primary, Func<Task> onClick, bool danger = false, bool compact = false)
+    {
+        var btn = new Button
+        {
+            Content = label,
+            Height = compact ? 26 : 28,
+            MinHeight = compact ? 26 : 28,
+            Padding = compact ? new Thickness(9, 0) : new Thickness(11, 0),
+            CornerRadius = new CornerRadius(12),
+            FontSize = 11.5,
+            Margin = compact ? new Thickness(0) : new Thickness(0, 0, 6, 4)
+        };
+        if (primary) btn.Classes.Add("primary");
+        if (danger) btn.Classes.Add("danger");
+        btn.Click += async (_, _) => await onClick();
+        return btn;
     }
 
     private static string[] Tags(string? value) =>
-        (value ?? "").Split(new[] { ',', '，' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        (value ?? "").Split([',', '，'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     private void EditNetwork(ModelProfileResponse? model, NetworkPreset? preset)
     {
         _editor.Children.Clear();
         _editorCard.IsVisible = true;
+        UiMotion.AnimateFadeSlide(_editorCard, fromY: 8, durationMs: 170);
         _editor.Children.Add(Text(model is null
             ? (preset is null ? "接入自定义 OpenAI 兼容 API" : $"快捷接入 {preset.Label}")
             : $"编辑外接 API：{model.DisplayName}", 16));
