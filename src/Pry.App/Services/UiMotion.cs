@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
@@ -207,22 +208,22 @@ public static class UiMotion
 
     public static string FormatConversationTime(DateTimeOffset timestamp, DateTimeOffset? nowOverride = null)
     {
-        var local = timestamp.ToLocalTime();
-        var now = (nowOverride ?? DateTimeOffset.Now).ToLocalTime();
-        if (local.Date == now.Date) return local.ToString("HH:mm");
+        var now = nowOverride ?? DateTimeOffset.Now;
+        var local = timestamp.ToOffset(now.Offset);
+        if (local.Date == now.Date) return local.ToString("HH:mm", CultureInfo.InvariantCulture);
         if (local.Date == now.Date.AddDays(-1)) return "昨天";
-        if (local.Year == now.Year) return local.ToString("MM/dd");
-        return local.ToString("yy/MM/dd");
+        if (local.Year == now.Year) return local.ToString("MM/dd", CultureInfo.InvariantCulture);
+        return local.ToString("yy/MM/dd", CultureInfo.InvariantCulture);
     }
 
     public static string FormatTimelineDivider(DateTimeOffset timestamp, DateTimeOffset? nowOverride = null)
     {
-        var local = timestamp.ToLocalTime();
-        var now = (nowOverride ?? DateTimeOffset.Now).ToLocalTime();
-        if (local.Date == now.Date) return local.ToString("HH:mm");
-        if (local.Date == now.Date.AddDays(-1)) return $"昨天 {local:HH:mm}";
-        if (local.Year == now.Year) return local.ToString("M月d日 HH:mm");
-        return local.ToString("yyyy年M月d日 HH:mm");
+        var now = nowOverride ?? DateTimeOffset.Now;
+        var local = timestamp.ToOffset(now.Offset);
+        if (local.Date == now.Date) return local.ToString("HH:mm", CultureInfo.InvariantCulture);
+        if (local.Date == now.Date.AddDays(-1)) return $"昨天 {local.ToString("HH:mm", CultureInfo.InvariantCulture)}";
+        if (local.Year == now.Year) return local.ToString("M月d日 HH:mm", CultureInfo.InvariantCulture);
+        return local.ToString("yyyy年M月d日 HH:mm", CultureInfo.InvariantCulture);
     }
 
     private static async Task RunSafeAsync(Animation animation, Animatable target, CancellationToken token = default)

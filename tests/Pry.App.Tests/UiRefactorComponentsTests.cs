@@ -86,6 +86,15 @@ public sealed class UiRefactorComponentsTests
         Assert.Equal("昨天 21:05", UiMotion.FormatTimelineDivider(yesterday, now));
         Assert.Equal("5月3日 14:00", UiMotion.FormatTimelineDivider(sameYear, now));
         Assert.Equal("2025年12月31日 23:59", UiMotion.FormatTimelineDivider(lastYear, now));
+
+        // Cross-timezone determinism: independent of host OS timezone (e.g. UTC+0 GitHub Actions vs UTC+8 local)
+        var utcInstant = new DateTimeOffset(2026, 11, 28, 1, 15, 0, TimeSpan.Zero);
+        var utcNow = new DateTimeOffset(2026, 11, 28, 10, 30, 0, TimeSpan.Zero);
+        var estNow = new DateTimeOffset(2026, 11, 28, 5, 30, 0, TimeSpan.FromHours(-5));
+        Assert.Equal("09:15", UiMotion.FormatConversationTime(utcInstant, now));
+        Assert.Equal("01:15", UiMotion.FormatConversationTime(utcInstant, utcNow));
+        Assert.Equal("昨天", UiMotion.FormatConversationTime(utcInstant, estNow));
+        Assert.Equal("昨天 20:15", UiMotion.FormatTimelineDivider(utcInstant, estNow));
     }
 
     [Fact]
