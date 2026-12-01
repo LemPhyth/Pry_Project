@@ -12,11 +12,13 @@ public sealed class DesktopPetSettingsEditor
     private readonly NumericUpDown _scale;
     private readonly string? _expandDirection;
     private readonly string? _petId;
+    private readonly bool? _soundEnabled;
 
     public DesktopPetSettingsEditor(DesktopPetPreferences value, SettingsUiFactory ui)
     {
         _expandDirection = value.ExpandDirection;
         _petId = value.PetId;
+        _soundEnabled = value.SoundEnabled;
         Panel = new StackPanel { Margin = new Thickness(28), Spacing = 14 };
         ui.AddHeader(Panel, "桌宠与托盘");
         _enabled = new CheckBox { Content = "启用普莱桌面桌宠（粗线条矢量蝴蝶结）", IsChecked = value.Enabled };
@@ -41,6 +43,7 @@ public sealed class DesktopPetSettingsEditor
         AlwaysOnTop = _alwaysOnTop.IsChecked == true,
         Scale = Math.Clamp((double)(_scale.Value ?? 1), .5, 3),
         ExpandDirection = _expandDirection,
-        PetId = _petId
+        PetId = _petId,
+        SoundEnabled = _soundEnabled
     };
 }

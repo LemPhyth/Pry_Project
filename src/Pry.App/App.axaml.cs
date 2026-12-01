@@ -95,6 +95,7 @@ public sealed partial class App : Application
         }
         var messenger = new PryMessengerWindow(api, _syncBus, _desktopPetHost.Registry);
         messenger.RestartRequested += () => RestartFrontendAsync(desktop);
+        messenger.StorageRestartRequested += () => RestartWithBackendReloadAsync(desktop);
         messenger.DesktopPetPreferencesChanged += updated => _desktopPetHost?.ApplyPreferences(updated);
         messenger.ActiveConversationChanged += (roomId, character) => _syncBus.PublishActiveConversation(roomId, character);
         messenger.ToggleDesktopPetRequested += () => _ = _desktopPetHost?.ToggleEnabledAsync();
@@ -127,6 +128,36 @@ public sealed partial class App : Application
         await CreateMainWindowAsync(desktop);
         _mainWindow!.HostWindow.Show();
         _mainWindow.HostWindow.Activate();
+    }
+
+    private async Task RestartWithBackendReloadAsync(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        if (_mainWindow is null) return;
+        if (_backend is null)
+        {
+            await ShowInfoAsync("数据迁移完成", "用户数据已核对并迁移完毕。当前窗口连接的是外部独立后端，请手动重启后端与应用即可使用新数据目录。");
+            return;
+        }
+        try
+        {
+            var previous = _mainWindow;
+            CloseDesktopPet();
+            await previous.PrepareForExitAsync(true);
+            previous.HostWindow.Close();
+            await DisposeBackendAsync();
+
+            var hostBuilder = BackendApplication.CreateHostBuilder();
+            _dataDirectory = Pry.App.Services.BackendLocator.ResolveDataDirectory(hostBuilder);
+            _backendHttpClient = await StartEmbeddedBackendAsync(hostBuilder);
+            await CreateMainWindowAsync(desktop);
+            _mainWindow!.HostWindow.Show();
+            _mainWindow.HostWindow.Activate();
+        }
+        catch (Exception ex)
+        {
+            await DisposeBackendAsync();
+            ShowStartupFailure(desktop, ex);
+        }
     }
 
     private void ShowStartupFailure(IClassicDesktopStyleApplicationLifetime desktop, Exception exception)

@@ -1,6 +1,8 @@
-# 表情包库规范（v1）
+# 表情包库规范（v1 · 历史简版）
 
-预装表情放在 `src/Pry.App/Resources/Stickers/`，并登记到同目录的 `manifest.json`。程序不会允许模型通过文件路径选择图片，只接受清单内的稳定 ID。
+> **现行完整规范已移至 [`built-in-stickers-guide.md`](built-in-stickers-guide.md)**（涵盖目录自动发现、`builtin-custom.json`、纯文本标签零图片上传给模型机制、以及 EmoteLab 等第三方素材署名边界）。本文件保留作历史参考。
+
+预装表情放在 `src/Pry.Resources/Stickers/`，并登记到同目录的 `manifest.json`。程序不会允许模型通过文件路径选择图片，只接受清单内的稳定 ID。
 
 ```json
 [

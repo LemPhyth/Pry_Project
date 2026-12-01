@@ -13,6 +13,8 @@ public sealed class ConfigurationController(ConfigurationApplicationService serv
     {
         var result = await service.CreateCharacterAsync(request, token); return Created($"/api/v1/characters/{result.Id}", result);
     }
+    [HttpPost("characters/restore-preset")] public Task<CharacterResponse> RestorePresetCharacter([FromBody] RestorePresetCharacterRequest? request, CancellationToken token) =>
+        service.RestorePresetCharacterAsync(request, token);
     [HttpPut("characters/{id}")] public Task<CharacterResponse> UpdateCharacter(string id, SaveCharacterRequest request, CancellationToken token) => service.UpdateCharacterAsync(id, request, token);
     [HttpDelete("characters/{id}")] public async Task<IActionResult> DeleteCharacter(string id, CancellationToken token)
     {

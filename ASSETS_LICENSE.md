@@ -11,7 +11,8 @@
 **以下内容不适用本许可：**
 
 - **程序代码与技术文档**：Pry 的程序源代码、界面定义（AXAML/XAML）、构建脚本及普通技术文档适用根目录 `LICENSE` 中的 **GNU Affero General Public License v3.0（AGPL-3.0-only）**。本许可涵盖的原创素材**不属于自由软件/开源素材，不受 AGPL-3.0 的传染（copyleft）条款约束**。
-- **第三方内容**：第三方素材、字体、模型权重及运行库，适用各自权利人的许可（见 `licenses/THIRD-PARTY-NOTICES.md`）。
+- **EmoteLab 制作的默认内置表情**：随默认表情包分发的普莱表情（`src/Pry.Resources/Stickers/` 及独立表情扩展包）系使用 **EmoteLab** 及其内置资源制作之输出内容，**不属于作者独立原创美术**，不适用本许可、不适用 `FAN_CONTENT_POLICY.md` 的二创授权，亦不适用 AGPL-3.0。此类内容须遵守 [EmoteLab 最终用户许可协议（EULA）](https://emotelab.app/eula)：禁止作为独立素材包提取/再分发，禁止主张独立所有权或排他权利，严禁用于生成式 AI 模型的训练、微调或开发（详见 `src/Pry.Resources/Stickers/STICKERS_NOTICE.md` 与 `licenses/THIRD-PARTY-NOTICES.md`）。
+- **第三方内容**：其他第三方素材、字体、模型权重及运行库，适用各自权利人的许可（见 `licenses/THIRD-PARTY-NOTICES.md`）。
 - **用户内容**：用户自行导入或生成的内容，其权利归相应用户或原权利人所有。
 
 ## 2. 权利归属

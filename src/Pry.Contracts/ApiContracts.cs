@@ -56,15 +56,15 @@ public sealed record MediaUploadPolicyResponse(long WarningThresholdBytes, long?
     int MaximumAttachmentsPerTurn);
 public sealed record ConversationMutationResponse(string ConversationId, long MessageId, string Scope,
     int RemovedMessageCount, bool CanUndo);
-public sealed record CharacterSummaryResponse(string Id, string Name, string CardName, string? AvatarUrl, bool Selected);
+public sealed record CharacterSummaryResponse(string Id, string Name, string CardName, string? AvatarUrl, bool Selected) { public CharacterPromptMode PromptMode { get; init; } = CharacterPromptMode.Structured; }
 public sealed record CharacterResponse(int SchemaVersion, string Id, string Name, string CardName, string UserName,
     string Identity, string Personality, string SpeechStyle, IReadOnlyList<string> BehavioralRules,
     IReadOnlyList<string> WorldFacts, RuntimeState InitialState, string Greeting, CharacterPromptMode PromptMode,
-    string LegacySystemPrompt, string? AvatarUrl, ImageDisplayPreferences AvatarDisplay);
+    string LegacySystemPrompt, string? AvatarUrl, ImageDisplayPreferences AvatarDisplay) { public string Relationship { get; init; } = ""; public string HobbiesAndHabits { get; init; } = ""; public IReadOnlyList<CharacterPresetDialogue> LegacyPresetDialogues { get; init; } = []; }
 public sealed record SaveCharacterRequest(string Name, string CardName, string UserName, string Identity,
     string Personality, string SpeechStyle, IReadOnlyList<string>? BehavioralRules, IReadOnlyList<string>? WorldFacts,
     RuntimeState? InitialState, string Greeting, CharacterPromptMode PromptMode, string LegacySystemPrompt,
-    string? AvatarMediaId, bool ClearAvatar, ImageDisplayPreferences? AvatarDisplay);
+    string? AvatarMediaId, bool ClearAvatar, ImageDisplayPreferences? AvatarDisplay) { public string Relationship { get; init; } = ""; public string HobbiesAndHabits { get; init; } = ""; public IReadOnlyList<CharacterPresetDialogue>? LegacyPresetDialogues { get; init; } }
 public sealed record ClientPreferencesResponse(string? SelectedCharacterId, string? ActiveConversationId,
     string? ActiveModelId, string? ActiveVisionModelId, string? ActiveSpeechModelId, UserProfilePreferences UserProfile,
     DesktopPetPreferences DesktopPet, ShortcutSettings Shortcuts, TurnTakingSettings? TurnTaking,
@@ -88,10 +88,10 @@ public sealed record UpdateClientPreferencesRequest(string? SelectedCharacterId,
     TurnTakingSettings? TurnTaking, ClientThemePreferences? Theme, bool? ExplicitExpressionFeedback = null);
 public sealed record StickerResponse(string Id, string Name, StickerSource Source, IReadOnlyList<string> Emotions,
     IReadOnlyList<string> Situations, IReadOnlyList<string> AvoidWhen, double Intensity, bool Enabled,
-    string InteractionRole, bool LikelyBackchannel, string ContentUrl);
-public sealed record ImportStickerRequest(string MediaId, string Name, IReadOnlyList<string>? Emotions);
+    string InteractionRole, bool LikelyBackchannel, string ContentUrl) { public string Pack { get; init; } = ""; public string MotionDescription { get; init; } = ""; public bool IsAnimated { get; init; } }
+public sealed record ImportStickerRequest(string MediaId, string Name, IReadOnlyList<string>? Emotions) { public string? Pack { get; init; } public string? MotionDescription { get; init; } }
 public sealed record UpdateStickerRequest(string Name, IReadOnlyList<string>? Emotions, string InteractionRole,
-    bool LikelyBackchannel);
+    bool LikelyBackchannel) { public string? Pack { get; init; } public string? MotionDescription { get; init; } }
 public sealed record SpeechModelResponse(string Id, string DisplayName, string Provider, string ModelName,
     string Language, int SampleRate, bool Selected, bool Available, bool Custom);
 public sealed record TranscribeSpeechRequest(string MediaId, string? ModelId = null);
@@ -272,3 +272,20 @@ public sealed class MemoryConfirmRejectedException(string code, long id, string 
     public string Code { get; } = code;
     public long Id { get; } = id;
 }
+
+public sealed record BuiltInStickersInfoResponse(
+    string Directory,
+    bool IsWritable,
+    int BuiltInCount,
+    int UserCount,
+    string AttributionNotice,
+    string HowToAddHint);
+
+public sealed record RestorePresetCharacterRequest(bool ResetIfExists = false);
+
+public sealed record StickerPackInfoResponse(string Name, StickerSource Source, int Count, bool Editable);
+public sealed record StickerPacksResponse(IReadOnlyList<StickerPackInfoResponse> BuiltInPacks, IReadOnlyList<StickerPackInfoResponse> UserPacks);
+public sealed record CreateStickerPackRequest(string Name);
+public sealed record RenameStickerPackRequest(string Name);
+public sealed record DescribeStickerMotionRequest(string StoryboardMediaId, string? FileName = null);
+public sealed record DescribeStickerMotionResponse(string SuggestedName, string MotionDescription, IReadOnlyList<string> Emotions);

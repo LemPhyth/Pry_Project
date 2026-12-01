@@ -26,4 +26,13 @@ public sealed class BackupController(BackupApplicationService service) : Control
     [HttpPost("restore")]
     public async Task<ActionResult<RestoreBackupResponse>> Restore([FromBody] RestoreBackupRequest request, CancellationToken token) =>
         Ok(await service.RestoreAsync(request, token));
+
+    [HttpGet("storage-location")]
+    public ActionResult<DataStorageLocationResponse> GetStorageLocation() =>
+        Ok(service.GetStorageLocation());
+
+    [HttpPost("storage-location/migrate")]
+    public async Task<ActionResult<MigrateStorageLocationResponse>> MigrateStorageLocation(
+        [FromBody] MigrateStorageLocationRequest request, CancellationToken token) =>
+        Ok(await service.MigrateStorageLocationAsync(request, token));
 }

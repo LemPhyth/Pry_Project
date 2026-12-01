@@ -14,6 +14,17 @@ using Pry.App.Services;
 
 namespace Pry.App;
 
+public enum PrySettingsSection
+{
+    Appearance,
+    Chat,
+    Shortcuts,
+    Profile,
+    Models,
+    Proactive,
+    Backup
+}
+
 public sealed partial class PryMessengerSettingsWindow : UserControl
 {
     private static readonly string[] CuratedAccents =
@@ -33,6 +44,9 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
     private ModelLibraryPanel? _modelLibrary;
     private string? _userAvatarMediaId;
     private string? _backgroundMediaId;
+    private byte[]? _lastPickedUserAvatarBytes;
+    private string _lastPickedUserAvatarName = "user-avatar.png";
+    private string _lastPickedUserAvatarMime = "image/png";
     private bool _clearUserAvatar;
     private bool _clearBackground;
     private readonly Dictionary<string, ModelTuningPreferences> _tuningDrafts = new();
@@ -42,13 +56,19 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
 
     public PryMessengerSettingsWindow() : this(PryBackendClient.Unattached()) { }
 
-    public PryMessengerSettingsWindow(PryBackendClient api, string? characterId = null, string? conversationId = null, DesktopPetRegistry? petRegistry = null)
+    public PryMessengerSettingsWindow(
+        PryBackendClient api,
+        string? characterId = null,
+        string? conversationId = null,
+        DesktopPetRegistry? petRegistry = null,
+        PrySettingsSection initialSection = PrySettingsSection.Appearance)
     {
         _api = api;
         _petRegistry = petRegistry ?? new DesktopPetRegistry();
         _contextCharacterId = characterId;
         _contextConversationId = conversationId;
         InitializeComponent();
+        NavigateToSection(initialSection, animate: false);
         BuildAccentSwatches();
         WireShortcutRecorders();
         BackgroundOpacityBox.PropertyChanged += (_, e) => { if (e.Property == Slider.ValueProperty) UpdateSliderReadouts(); };
@@ -68,7 +88,10 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
 
     public bool Saved { get; private set; }
     public bool LayoutChanged { get; private set; }
+    public PrySettingsSection CurrentSection { get; private set; } = PrySettingsSection.Appearance;
     public event Action? CloseRequested;
+    public event Func<Task>? StorageRestartRequested;
+    public event Action<PrySettingsSection>? SectionChanged;
 
     private void BuildAccentSwatches()
     {
@@ -96,7 +119,24 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
         DesktopPetScaleValue.Text = $"{Math.Round(DesktopPetScaleBox.Value * 100)}%";
     }
 
-    private void SwitchSection(Button activeButton, StackPanel activeSection)
+    public void NavigateToSection(PrySettingsSection section, bool animate = true)
+    {
+        var (btn, panel) = section switch
+        {
+            PrySettingsSection.Chat => (NavChatButton, ChatSection),
+            PrySettingsSection.Shortcuts => (NavShortcutsButton, ShortcutsSection),
+            PrySettingsSection.Profile => (NavProfileButton, ProfileSection),
+            PrySettingsSection.Models => (NavModelsButton, ModelsSection),
+            PrySettingsSection.Proactive => (NavProactiveButton, ProactiveSection),
+            PrySettingsSection.Backup => (NavBackupButton, BackupSection),
+            _ => (NavAppearanceButton, AppearanceSection)
+        };
+        CurrentSection = section;
+        SwitchSection(btn, panel, animate);
+        SectionChanged?.Invoke(section);
+    }
+
+    private void SwitchSection(Button activeButton, StackPanel activeSection, bool animate = true)
     {
         var pairs = new (Button Btn, StackPanel Section)[]
         {
@@ -115,16 +155,17 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
             section.IsVisible = isTarget;
         }
         SettingsScroll.ScrollToHome();
-        UiMotion.AnimateFadeSlide(activeSection, fromY: 8, durationMs: 170);
+        if (animate)
+            UiMotion.AnimateFadeSlide(activeSection, fromY: 8, durationMs: 170);
     }
 
-    private void NavAppearance_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavAppearanceButton, AppearanceSection);
-    private void NavChat_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavChatButton, ChatSection);
-    private void NavShortcuts_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavShortcutsButton, ShortcutsSection);
-    private void NavProfile_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavProfileButton, ProfileSection);
-    private void NavModels_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavModelsButton, ModelsSection);
-    private void NavProactive_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavProactiveButton, ProactiveSection);
-    private void NavBackup_Click(object? sender, RoutedEventArgs e) => SwitchSection(NavBackupButton, BackupSection);
+    private void NavAppearance_Click(object? sender, RoutedEventArgs e) => NavigateToSection(PrySettingsSection.Appearance);
+    private void NavChat_Click(object? sender, RoutedEventArgs e) => NavigateToSection(PrySettingsSection.Chat);
+    private void NavShortcuts_Click(object? sender, RoutedEventArgs e) => NavigateToSection(PrySettingsSection.Shortcuts);
+    private void NavProfile_Click(object? sender, RoutedEventArgs e) => NavigateToSection(PrySettingsSection.Profile);
+    private void NavModels_Click(object? sender, RoutedEventArgs e) => NavigateToSection(PrySettingsSection.Models);
+    private void NavProactive_Click(object? sender, RoutedEventArgs e) => NavigateToSection(PrySettingsSection.Proactive);
+    private void NavBackup_Click(object? sender, RoutedEventArgs e) => NavigateToSection(PrySettingsSection.Backup);
 
     private void WireShortcutRecorders()
     {
@@ -227,6 +268,7 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
             BackgroundBlurBox.Value = _preferences.Theme.BackgroundBlurRadius;
             DesktopPetEnabledBox.IsChecked = _preferences.DesktopPet.Enabled;
             DesktopPetAlwaysOnTopBox.IsChecked = _preferences.DesktopPet.AlwaysOnTop;
+            DesktopPetSoundEnabledBox.IsChecked = _preferences.DesktopPet.IsSoundEnabled;
             PopulateDesktopPetChoices(_preferences.DesktopPet.PetId);
             DesktopPetExpandDirectionBox.ItemsSource = new[]
             {
@@ -318,7 +360,12 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
             var charId = _contextCharacterId ?? _preferences.SelectedCharacterId ?? "author-character";
             var convId = _contextConversationId ?? _preferences.ActiveConversationId ?? "";
             ProactiveSettingsHost.Content = new ProactiveSettingsPanel(_api, charId, convId, narrator: true);
-            BackupRestoreHost.Content = new BackupRestoreSettingsPanel(_api);
+            var backupPanel = new BackupRestoreSettingsPanel(_api);
+            backupPanel.StorageRestartRequested += async () =>
+            {
+                if (StorageRestartRequested is not null) await StorageRestartRequested.Invoke();
+            };
+            BackupRestoreHost.Content = backupPanel;
 
             var activeLabel = _models.FirstOrDefault(m => m.Id == textModelId)?.DisplayName ?? textModelId ?? "未选择";
             RuntimeText.Text = runtime.State == "ready"
@@ -327,6 +374,7 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
             DeviceText.Text = _devices.Count == 0 ? "未发现可用计算设备" : "计算设备：" + string.Join("、", _devices.Select(item => item.Name));
             await LoadPreviewAsync(UserAvatarPreview, _preferences.UserAvatarUrl);
             await LoadPreviewAsync(BackgroundPreview, _preferences.BackgroundUrl);
+            UpdateRecropUserAvatarButton();
         }
         catch (Exception ex) { StatusText.Text = $"设置读取失败：{ex.Message}"; }
     }
@@ -426,11 +474,11 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
         if (_preferences is null) return;
         var displayName = DisplayNameBox.Text?.Trim();
         var accent = AccentColorBox.Text?.Trim() ?? "";
-        if (string.IsNullOrWhiteSpace(displayName)) { StatusText.Text = "显示名称不能为空"; SwitchSection(NavProfileButton, ProfileSection); DisplayNameBox.Focus(); return; }
-        if (!Regex.IsMatch(accent, "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")) { StatusText.Text = "强调色必须使用 #RRGGBB 格式"; SwitchSection(NavAppearanceButton, AppearanceSection); AccentColorBox.Focus(); return; }
-        if (Choice(TextModelBox) is not ModelChoice textModel) { StatusText.Text = "请选择文字模型"; SwitchSection(NavModelsButton, ModelsSection); return; }
+        if (string.IsNullOrWhiteSpace(displayName)) { StatusText.Text = "显示名称不能为空"; NavigateToSection(PrySettingsSection.Profile); DisplayNameBox.Focus(); return; }
+        if (!Regex.IsMatch(accent, "^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")) { StatusText.Text = "强调色必须使用 #RRGGBB 格式"; NavigateToSection(PrySettingsSection.Appearance); AccentColorBox.Focus(); return; }
+        if (Choice(TextModelBox) is not ModelChoice textModel) { StatusText.Text = "请选择文字模型"; NavigateToSection(PrySettingsSection.Models); return; }
         if (_models.Any(x => !x.Available && (x.Id == textModel.Id || x.Id == Choice(VisionModelBox)?.Id)))
-        { StatusText.Text = "所选模型文件不可用，请恢复文件并刷新或选择其他模型"; SwitchSection(NavModelsButton, ModelsSection); return; }
+        { StatusText.Text = "所选模型文件不可用，请恢复文件并刷新或选择其他模型"; NavigateToSection(PrySettingsSection.Models); return; }
         var shortcuts = new ShortcutSettings
         {
             Send = Shortcut(SendShortcutBox, "Enter"),
@@ -444,7 +492,7 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
         if (SettingsDraftService.ValidateShortcuts(shortcuts) is { } shortcutError)
         {
             StatusText.Text = shortcutError.Message;
-            SwitchSection(NavShortcutsButton, ShortcutsSection);
+            NavigateToSection(PrySettingsSection.Shortcuts);
             return;
         }
 
@@ -490,7 +538,8 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
                 AlwaysOnTop = DesktopPetAlwaysOnTopBox.IsChecked == true,
                 Scale = Math.Round(Math.Clamp(DesktopPetScaleBox.Value, 0.5, 3.0), 2),
                 ExpandDirection = expandDirection,
-                PetId = petId
+                PetId = petId,
+                SoundEnabled = DesktopPetSoundEnabledBox.IsChecked == false ? false : null
             };
             var profile = _preferences.UserProfile with { DisplayName = displayName, Signature = SignatureBox.Text?.Trim() ?? "" };
             var visionId = Choice(VisionModelBox)?.Id;
@@ -540,7 +589,7 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
         if (storage is null) return;
         var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "选择自定义桌宠图片（透明底 PNG / WebP 效果最佳）",
+            Title = "选择自定义桌宠图片或动图（支持透明底 PNG / 动态 GIF / WebP）",
             AllowMultiple = false,
             FileTypeFilter = [FilePickerFileTypes.ImageAll]
         });
@@ -553,7 +602,28 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
             DesktopPetEnabledBox.IsChecked = true;
             StatusText.Text = $"已导入自定义桌宠「{imported.Name}」，点击底部「保存设置」即可切换启用";
         }
-        catch (Exception ex) { StatusText.Text = $"导入桌宠失败：{ex.Message}"; }
+        catch (Exception ex) { StatusText.Text = $"导入桌宠失败：{PryErrorPresenter.Describe(ex).Headline}"; }
+    }
+
+    private async void ImportCustomPetFolder_Click(object? sender, RoutedEventArgs e)
+    {
+        var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (storage is null) return;
+        var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "选择桌宠包文件夹（含 pet.json 或一组逐帧 PNG/WebP/GIF 图片）",
+            AllowMultiple = false
+        });
+        var path = folders.FirstOrDefault()?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
+        try
+        {
+            var imported = await _petRegistry.ImportCustomPackFolderAsync(path);
+            PopulateDesktopPetChoices(imported.Id);
+            DesktopPetEnabledBox.IsChecked = true;
+            StatusText.Text = $"已导入桌宠包「{imported.Name}」，点击底部「保存设置」即可切换启用";
+        }
+        catch (Exception ex) { StatusText.Text = $"导入桌宠包失败：{PryErrorPresenter.Describe(ex).Headline}"; }
     }
 
     private void OpenCustomPetFolder_Click(object? sender, RoutedEventArgs e)
@@ -574,9 +644,28 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
     }
 
     private async void ChooseUserAvatar_Click(object? sender, RoutedEventArgs e) => await ChooseImageAsync(true);
+    private async void RecropUserAvatar_Click(object? sender, RoutedEventArgs e) => await RecropUserAvatarAsync();
     private async void ChooseBackground_Click(object? sender, RoutedEventArgs e) => await ChooseImageAsync(false);
-    private void ClearUserAvatar_Click(object? sender, RoutedEventArgs e) { _clearUserAvatar = true; _userAvatarMediaId = null; UserAvatarPreview.Source = null; UserAvatarPreview.IsVisible = false; }
+    private void ClearUserAvatar_Click(object? sender, RoutedEventArgs e)
+    {
+        _clearUserAvatar = true;
+        _userAvatarMediaId = null;
+        _lastPickedUserAvatarBytes = null;
+        UserAvatarPreview.Source = null;
+        UserAvatarPreview.IsVisible = false;
+        UpdateRecropUserAvatarButton();
+        StatusText.Text = "点击底部「保存设置」后移除头像";
+    }
     private void ClearBackground_Click(object? sender, RoutedEventArgs e) { _clearBackground = true; _backgroundMediaId = null; BackgroundPreview.Source = null; BackgroundPreview.IsVisible = false; }
+
+    private void UpdateRecropUserAvatarButton()
+    {
+        RecropUserAvatarButton.IsEnabled = !_clearUserAvatar
+            && (_lastPickedUserAvatarBytes is { Length: > 0 }
+                || !string.IsNullOrWhiteSpace(_preferences?.UserAvatarUrl)
+                || UserAvatarPreview.IsVisible);
+    }
+
     private async Task ChooseImageAsync(bool avatar)
     {
         var storage = TopLevel.GetTopLevel(this)?.StorageProvider; if (storage is null) return;
@@ -584,16 +673,90 @@ public sealed partial class PryMessengerSettingsWindow : UserControl
         var file = files.FirstOrDefault(); var path = file?.TryGetLocalPath(); if (file is null || path is null) return;
         try
         {
+            if (avatar)
+            {
+                var rawBytes = await File.ReadAllBytesAsync(path);
+                await CropAndUploadUserAvatarAsync(rawBytes, file.Name, Mime(path));
+                return;
+            }
+
             await using var stream = File.OpenRead(path); var media = await _api.UploadAsync(stream, file.Name, Mime(path));
-            var preview = avatar ? UserAvatarPreview : BackgroundPreview; preview.Source = new Bitmap(path); preview.IsVisible = true;
-            if (avatar) { _userAvatarMediaId = media.Id; _clearUserAvatar = false; } else { _backgroundMediaId = media.Id; _clearBackground = false; }
+            BackgroundPreview.Source = new Bitmap(path); BackgroundPreview.IsVisible = true;
+            _backgroundMediaId = media.Id; _clearBackground = false;
         }
         catch (Exception ex) { StatusText.Text = $"图片读取失败：{ex.Message}"; }
     }
+
+    private async Task RecropUserAvatarAsync()
+    {
+        try
+        {
+            var sourceBytes = _lastPickedUserAvatarBytes;
+            var sourceName = _lastPickedUserAvatarName;
+            var sourceMime = _lastPickedUserAvatarMime;
+            if (sourceBytes is null || sourceBytes.Length == 0)
+            {
+                var url = _preferences?.UserAvatarUrl;
+                if (string.IsNullOrWhiteSpace(url)) return;
+                var downloaded = await _api.DownloadAsync(url);
+                sourceBytes = downloaded.Bytes;
+                sourceMime = string.IsNullOrWhiteSpace(downloaded.ContentType) ? "image/png" : downloaded.ContentType;
+                sourceName = "user-avatar.png";
+                _lastPickedUserAvatarBytes = sourceBytes;
+                _lastPickedUserAvatarName = sourceName;
+                _lastPickedUserAvatarMime = sourceMime;
+            }
+            await CropAndUploadUserAvatarAsync(sourceBytes, sourceName, sourceMime);
+        }
+        catch (Exception ex) { StatusText.Text = $"头像裁剪失败：{ex.Message}"; }
+    }
+
+    private async Task CropAndUploadUserAvatarAsync(byte[] sourceBytes, string fileName, string contentType)
+    {
+        var owner = TopLevel.GetTopLevel(this) as Window;
+        if (owner is not null)
+        {
+            var crop = await AvatarCropDialog.ShowAsync(owner, "裁剪用户头像", sourceBytes, fileName, contentType);
+            if (crop is null) return;
+
+            _lastPickedUserAvatarBytes = sourceBytes;
+            _lastPickedUserAvatarName = fileName;
+            _lastPickedUserAvatarMime = contentType;
+
+            await using var uploadStream = new MemoryStream(crop.ImageBytes);
+            var media = await _api.UploadAsync(uploadStream, crop.SuggestedFileName, crop.ContentType);
+            UserAvatarPreview.Source = crop.PreviewBitmap;
+            UserAvatarPreview.IsVisible = true;
+            _userAvatarMediaId = media.Id;
+            _clearUserAvatar = false;
+            UpdateRecropUserAvatarButton();
+            StatusText.Text = crop.WasCropped
+                ? "已裁剪用户头像，点击底部「保存设置」生效"
+                : $"已选择原图作为用户头像（{fileName}），点击底部「保存设置」生效";
+            return;
+        }
+
+        await using var directStream = new MemoryStream(sourceBytes);
+        var uploaded = await _api.UploadAsync(directStream, fileName, contentType);
+        using var previewStream = new MemoryStream(sourceBytes);
+        UserAvatarPreview.Source = new Bitmap(previewStream);
+        UserAvatarPreview.IsVisible = true;
+        _userAvatarMediaId = uploaded.Id;
+        _clearUserAvatar = false;
+        UpdateRecropUserAvatarButton();
+    }
+
     private async Task LoadPreviewAsync(Image image, string? url)
     {
         if (string.IsNullOrWhiteSpace(url)) return;
         try { var content = await _api.DownloadAsync(url); image.Source = new Bitmap(new MemoryStream(content.Bytes)); image.IsVisible = true; } catch { }
     }
-    private static string Mime(string path) => Path.GetExtension(path).ToLowerInvariant() switch { ".png" => "image/png", ".webp" => "image/webp", _ => "image/jpeg" };
+    private static string Mime(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".png" => "image/png",
+        ".webp" => "image/webp",
+        ".gif" => "image/gif",
+        ".bmp" => "image/bmp",
+        _ => "image/jpeg"
+    };
 }

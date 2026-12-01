@@ -24,11 +24,26 @@ public sealed class ConversationEventLog(MemoryDatabase database, string convers
     private TaskCompletionSource _changed = NewSignal();
     private long _sequence;
     private long _tick;
+    private bool _completed;
 
     /// <summary>本进程已知的最新持久序号；未落库的电平事件不计入。</summary>
     public long CurrentSequence
     {
         get { lock (_gate) return _sequence; }
+    }
+
+    /// <summary>
+    /// 仅在会话被删除或服务退出时调用：唤醒所有等待中的读取者，在排空残余持久事件后正常结束流。
+    /// 重配置不得调用此方法或驱逐日志实例，否则已连接的 SSE 订阅者会挂死在孤儿实例上且被心跳掩盖。
+    /// </summary>
+    public void Complete()
+    {
+        lock (_gate)
+        {
+            if (_completed) return;
+            _completed = true;
+            Signal();
+        }
     }
 
     public ConversationEvent Publish(string type, object data)
@@ -99,7 +114,8 @@ public sealed class ConversationEventLog(MemoryDatabase database, string convers
                 // 先取唤醒信号再读历史：顺序反过来时，两者之间落库的事件既不在这一批里、
                 // 也不会再触发这一轮的等待，订阅者就会永远睡过去（本地写入越快窗口越窄，越难复现）。
                 Task wait;
-                lock (_gate) wait = _changed.Task;
+                bool completed;
+                lock (_gate) { wait = _changed.Task; completed = _completed; }
                 var backlog = await database.ReadProtocolEventsAsync(conversationId, cursor, 1000, token);
                 if (backlog.Count > 0)
                 {
@@ -110,6 +126,7 @@ public sealed class ConversationEventLog(MemoryDatabase database, string convers
                     }
                     continue;
                 }
+                if (completed) yield break;
                 // 取消必须原样传播：把它吞成正常结束，上层就分不清"我取消了"与"服务端关流"，
                 // 而这两条路径分别对应重连退避与正常收尾。
                 await wait.WaitAsync(token);

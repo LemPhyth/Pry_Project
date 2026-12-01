@@ -156,6 +156,11 @@ namespace Pry.Api
             {
                 writeLease.Acquire(descriptorPresent, descriptorProcessAlive);
                 await app.Services.GetRequiredService<MemoryDatabase>().InitializeAsync(token);
+                BackupApplicationService.TryCompletePendingStorageCleanup(
+                    dataDirectory,
+                    PryProtocol.DefaultDataDirectory,
+                    PryProtocol.PortableDataDirectory,
+                    app.Services.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>().CreateLogger("Pry.Api.StorageMigration"));
                 await app.Services.GetRequiredService<MemoryDatabase>().RecoverApiCallsAsync(
                     app.Services.GetRequiredService<TimeProvider>().GetUtcNow(), token);
                 await app.Services.GetRequiredService<Pry.Api.Narrative.NarrativeHost>().InitializeAsync(token);

@@ -205,6 +205,29 @@ public sealed class UiRefactorComponentsTests
     }
 
     [Fact]
+    public async Task Bundled_pry_preset_resource_contains_merged_dual_prompts_and_default_avatar_file()
+    {
+        var root = FindRepoRoot();
+        var cardPath = Path.Combine(root, "src", "Pry.Resources", "character.json");
+        var avatarPath = Path.Combine(root, "src", "Pry.Resources", "Avatars", "pry-default.jpg");
+
+        Assert.True(File.Exists(cardPath));
+        Assert.True(File.Exists(avatarPath));
+        var card = await Pry.Core.Configuration.JsonConfiguration.LoadAsync<CharacterDefinition>(
+            cardPath, TestContext.Current.CancellationToken);
+        Pry.Core.Configuration.JsonConfiguration.Validate(card);
+
+        Assert.Equal("author-character", card.Id);
+        Assert.Equal("普莱", card.Name);
+        Assert.Equal("普莱", card.CardName);
+        Assert.Equal(CharacterPromptMode.Structured, card.PromptMode);
+        Assert.Contains("魔界公主普莱", card.Identity);
+        Assert.Contains("永远不要主动询问用户是否需要帮助", card.LegacySystemPrompt);
+        Assert.Equal(7, card.LegacyPresetDialogues.Count);
+        Assert.Equal("Avatars/pry-default.jpg", card.AvatarPath);
+    }
+
+    [Fact]
     public void Only_chat_message_bubble_avatar_supports_double_click_poke_while_header_opens_menu_directly()
     {
         var root = FindRepoRoot();

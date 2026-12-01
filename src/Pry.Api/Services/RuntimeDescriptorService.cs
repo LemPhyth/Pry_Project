@@ -29,10 +29,17 @@ public sealed class RuntimeDescriptorService(IConfiguration configuration, IServ
     private CancellationTokenRegistration _stopping;
     private int _writtenPort;
 
-    public static string ResolveDataDirectory(IConfiguration configuration)
+    public static string ResolveDataDirectory(IConfiguration configuration) =>
+        ResolveDataDirectory(configuration, PryProtocol.PortableMarkerPath, PryProtocol.PortableDataDirectory);
+
+    public static string ResolveDataDirectory(IConfiguration configuration, string portableMarkerPath, string portableDataDirectory)
     {
         var configured = configuration["Pry:DataDirectory"];
-        return Path.GetFullPath(string.IsNullOrWhiteSpace(configured) ? PryProtocol.DefaultDataDirectory : configured);
+        if (!string.IsNullOrWhiteSpace(configured))
+            return Path.GetFullPath(configured);
+        if (!string.IsNullOrWhiteSpace(portableMarkerPath) && File.Exists(portableMarkerPath))
+            return Path.GetFullPath(portableDataDirectory);
+        return Path.GetFullPath(PryProtocol.DefaultDataDirectory);
     }
 
     public string DescriptorPath => Path.Combine(_dataDirectory, PryProtocol.RuntimeDescriptorFileName);

@@ -112,6 +112,16 @@ public static class PryProtocol
             throw new InvalidOperationException($"PryProtocol.Version 必须是 major.minor 形式，当前为 {value}。");
         return (major, minor);
     }
+
+    /// <summary>软件目录下的便携模式标记文件；存在且未通过环境变量覆盖数据目录时，自动启用便携数据目录。</summary>
+    public const string PortableModeMarkerFileName = "portable.mode";
+
+    /// <summary>便携模式下位于软件目录内的数据子目录名称。</summary>
+    public const string PortableDataFolderName = "PryData";
+
+    public static string PortableMarkerPath => Path.Combine(AppContext.BaseDirectory, PortableModeMarkerFileName);
+
+    public static string PortableDataDirectory => Path.Combine(AppContext.BaseDirectory, PortableDataFolderName);
 }
 
 /// <summary>握手信息。路径不带版本前缀语义，客户端在协商失败时也必须能读到它。</summary>

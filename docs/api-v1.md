@@ -8,6 +8,28 @@
 - `POST /api/v1/backup/create` → `201`：请求 `{ "destinationDirectory": null }`（留空使用与数据目录分离的默认备份目录）。走 SQLite `VACUUM INTO` 在线快照与白名单文件复制，排除 `runtime.json`、`.dpapi` 本机凭据、日志与用户导入外部路径，最后原子写 `manifest.json`，返回 `BackupBundleSummary`。目的地落在数据目录内部返回 `409 restore_target_rejected`。
 - `POST /api/v1/backup/verify` → `200`：请求 `{ "bundlePath": "..." }`。逐文件校验 SHA-256 及数据库快照 `PRAGMA integrity_check`；核对失败返回 `400 backup_integrity_failed`（`retryable: false`），路径不存在返回 `404 resource_not_found`。
 - `POST /api/v1/backup/restore` → `200`：请求 `{ "bundlePath": "...", "targetDirectory": "...", "applyCurrentPrivacyLedger": true }`。只写入全新空隔离目录，禁止与当前数据目录或备份包重叠；先校验清单、散列与 schema 版本，再在暂存目录落地并逐项核对（行数、稳定 ID、索引、外键、墓碑、删除水位、孤立态、偏好解析），默认合并当前库之后的新遗忘与删除记录，返回 `RestoreBackupResponse`（含逐项 `checks[]`）。错误语义：`409 restore_target_rejected`、`400 backup_integrity_failed`、`409 schema_version_too_new`、`409 memory_schema_rejected`（均带 `retryable: false`）。
+- `GET /api/v1/backup/storage-location` → `200`：返回 `DataStorageLocationResponse`（`currentDataDirectory`、`mode` 为 `user_profile` / `portable` / `custom_override`、`userProfileDirectory`、`portableDirectory`、`portableMarkerPath`、`canSwitchMode`、`cannotSwitchReason`）。数据目录解析优先级统一为 `Pry:DataDirectory` 显式配置 → 软件目录 `<AppDir>/portable.mode`（指向 `<AppDir>/PryData`） → 默认 `%LOCALAPPDATA%/PryCompanion`。
+- `POST /api/v1/backup/storage-location/migrate` → `200`：请求 `{ "targetMode": "portable" | "user_profile", "deleteOldDataAfterSwitch": true }`。在线执行一致性快照（`VACUUM INTO`）并逐文件校验 SHA-256 与 SQLite 完整性后落盘到目标目录，同步迁移同机加密凭据（`credentials.dpapi`）与用户自定义桌宠包（`desktop-pets/`），并把受管数据目录内的绝对路径重写到新目录；全部通过后才原子切换 `portable.mode`。若勾选 `deleteOldDataAfterSwitch`，会在新目录写入 `.pending-storage-cleanup.json`，待重启进新目录且原目录无存活宿主后按严格白名单自动清理原目录。错误语义：`400 validation_error`（非法 `targetMode`）、`409 restore_target_rejected`（目录不可写、目标目录非空、显式覆盖或已在目标模式）。
+
+## 内置与自定义表情扩展（v0.1.0 增量）
+
+- `GET /api/v1/stickers/builtin-info` → `200`：返回 `BuiltInStickersInfoResponse`（`directory`、`isWritable`、`builtInCount`、`userCount`、`attributionNotice`、`howToAddHint`），用于展示内置表情目录位置、可写性及 EmoteLab 署名说明。
+- `POST /api/v1/stickers/builtin/import` → `201`：请求 `ImportStickerRequest`（`mediaId`、`name`、`emotions`、可选 `pack`）。将已上传图片导入至 `Resources/Stickers/` 并把元数据写入独立清单 `builtin-custom.json`（不覆盖官方 `manifest.json`），目录不可写返回 `400 validation_error`。
+- `POST /api/v1/stickers/reload` → `200`：无需重启即重新扫描 `Resources/Stickers/`（含 `manifest.json`、`builtin-custom.json`、根目录自动发现图片默认为 `普莱` 以及按角色名命名的子目录 `Resources/Stickers/<角色名>/`）与用户表情目录，返回最新 `StickerResponse[]`。发送表情给模型时仍严格仅传递文本标签 `[表情：名称（情绪标签…）]`，不发送图片像素；角色自动发表情时严格仅使用与自身角色名一致的内置表情包。
+- `GET /api/v1/stickers/packs` → `200`：返回 `StickerPacksResponse`（`builtInPacks` 与 `userPacks`，每项含 `name`、`source`、`count`、`editable`）。默认内置标签页为 `普莱`，用户默认自定义标签页为 `我的表情`。
+- `POST /api/v1/stickers/packs` → `200`：请求 `CreateStickerPackRequest`（`name`），新建自定义表情标签页；重名返回 `409`，空名/超长/保留名「全部」或含斜杠返回 `400`。
+- `PUT /api/v1/stickers/packs/{name}` → `200`：请求 `RenameStickerPackRequest`（`name`），重命名自定义表情标签页并同步迁移该标签页下所有用户表情；不存在返回 `404`，重名返回 `409`。
+- `DELETE /api/v1/stickers/packs/{name}` → `200`：删除自定义表情标签页，并将其名下用户表情安全转移至剩余自定义标签页（至少保留一个自定义标签页，删除最后一个返回 `400`）。
+- `StickerResponse`、`ImportStickerRequest`、`UpdateStickerRequest` 均新增可选字段 `pack`（所属标签页）与 `motionDescription`（GIF 动图连续画面与动作描述），`StickerResponse` 同时返回 `isAnimated` 布尔标记。动图表情发送给模型时格式化为 `[动图表情：名称；动态画面：描述（情绪标签）]`，仍严格不发送图片像素。
+- `POST /api/v1/stickers/describe-motion` → `200`：请求 `DescribeStickerMotionRequest`（`storyboardMediaId`、可选 `fileName`）。由已启用的视觉模型基于客户端提取的时间顺序多关键帧连环画识别 GIF 连续动作变化，返回 `DescribeStickerMotionResponse`（`suggestedName`、`motionDescription`、`emotions`）；未启用视觉模型时返回 `400 validation_error`。
+
+## 角色卡双模式与预设示例对话（v0.1.0 增量）
+
+- `GET /api/v1/characters` 返回的 `CharacterSummaryResponse` 新增 `promptMode`（`Structured` 或 `Legacy`），方便界面直观标识当前角色卡的生效提示词模式。
+- `CharacterResponse` 与 `SaveCharacterRequest` 新增三个向后兼容的可选字段：
+  - `relationship`（≤ 5,000 字符）：结构化模式下「与用户的关系定位」；
+  - `hobbiesAndHabits`（≤ 5,000 字符）：结构化模式下「喜好与日常习惯」；
+  - `legacyPresetDialogues`（最多 12 组 `{ "user": "...", "assistant": "..." }`，单条 ≤ 4,000 字符）：完整提示词（`Legacy`）模式下的预设 User / Assistant 示范对话。推理时仅当 `promptMode == Legacy` 才作为真实多轮 `user` / `assistant` 消息注入（`assistant` 示例会自动包装为合法的 Narrator v1/v2 JSON 以兼顾语气校准与结构化输出稳定）；`promptMode == Structured` 时不会发送任何 `Legacy` 字段或预设对话，两种模式严格互斥。
 
 ## PRY-START-01 增量（2026-11-11）
 
@@ -401,7 +423,8 @@ RT-002：输入更新持续 ConversationRuntime。后端可等待更多输入或
 - `GET /api/v1/characters/{id}`：完整角色设定；不包含磁盘路径。
 - `POST /api/v1/characters`：由服务端生成角色 ID并保存角色卡。
 - `PUT /api/v1/characters/{id}`：全量更新角色卡。
-- `DELETE /api/v1/characters/{id}`：仅删除用户创建的角色卡。内置角色卡或仍被对话/长期记忆引用的角色返回 `409 resource_conflict`；客户端应提示用户先处理关联数据。
+- `DELETE /api/v1/characters/{id}`：删除角色卡（内置预设角色在存在其他可用角色且无会话/长期记忆引用时同样允许删除，并记入 `dismissedBuiltInCharacterIds` 防止重启自动复活）。若为最后一张角色卡或仍被对话/长期记忆引用，返回 `409 resource_conflict`；客户端应提示用户先处理关联数据。
+- `POST /api/v1/characters/restore-preset`：请求体可选 `{ "resetIfExists": false }`。用于一键补充被用户误删的内置预设角色「普莱」（含结构化与完整预设对话双模式及内置默认头像）；当 `resetIfExists: true` 时也可将已修改的内置角色重置回默认设定。
 - `GET /api/v1/characters/{id}/avatar`：获取角色头像，支持 Range。
 
 角色头像先通过媒体 API 上传，再在角色请求中传 `avatarMediaId`；传 `clearAvatar:true` 恢复默认头像。结构化角色必须提供 `identity`，Legacy 角色必须提供 `legacySystemPrompt`。配置写入使用临时文件替换；写入前会取消并排空活跃回合。

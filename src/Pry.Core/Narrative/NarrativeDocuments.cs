@@ -277,6 +277,9 @@ public sealed record CommunicationAction
     /// <summary>本动作计划分段数量。沉默必须为 0。</summary>
     public int PlannedSegmentCount { get; init; }
 
+    /// <summary>角色附带的专属内置表情标识（仅在即时模式有效，沉默与延后为 null）。</summary>
+    public string? StickerId { get; init; }
+
     /// <summary>超过此刻动作失效（延后意图与主动许可的时间边界）。</summary>
     public DateTimeOffset? ExpiresAtUtc { get; init; }
 

@@ -40,3 +40,33 @@ public sealed record RestoreBackupResponse(
     bool LaterPrivacyApplied,
     string PrivacyBoundary,
     IReadOnlyList<RestoreCheckItemResponse> Checks);
+
+public static class DataStorageModes
+{
+    public const string UserProfile = "user_profile";
+    public const string Portable = "portable";
+    public const string CustomOverride = "custom_override";
+}
+
+public sealed record DataStorageLocationResponse(
+    string CurrentDataDirectory,
+    string Mode,
+    string UserProfileDirectory,
+    string PortableDirectory,
+    string PortableMarkerPath,
+    bool CanSwitchMode,
+    string? CannotSwitchReason = null);
+
+public sealed record MigrateStorageLocationRequest(
+    string TargetMode,
+    bool DeleteOldDataAfterSwitch = true);
+
+public sealed record MigrateStorageLocationResponse(
+    string TargetMode,
+    string TargetDataDirectory,
+    int MigratedFileCount,
+    long DatabaseBytes,
+    bool CredentialsCopied,
+    bool CustomPetsCopied,
+    bool CleanupScheduled,
+    string StatusDetail);

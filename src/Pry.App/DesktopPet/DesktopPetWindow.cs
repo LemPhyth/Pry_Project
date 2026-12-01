@@ -57,7 +57,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
 
     private static readonly HashSet<string> SupportedDropExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".webp", ".txt", ".md", ".csv", ".docx"
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".txt", ".md", ".csv", ".docx"
     };
 
     private readonly PryBackendClient _api;
@@ -66,6 +66,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
     private readonly UiBitmapCache _bitmaps;
     private readonly DesktopPetMotionController _motion = new();
     private readonly DesktopPetMouseLease _mouseLease = new();
+    private readonly DesktopPetSoundEngine _sound = new();
     private readonly MessengerTurnStatus _turnStatus = new();
     private IDesktopPetStageControl _bowControl;
     private string _activePetId = DesktopPetRegistry.DefaultPetId;
@@ -151,6 +152,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
     private bool _pasteKeyPending;
     private bool _replyBusy;
     private bool _sendingTurn;
+    private bool _stoppingTurn;
     private bool _interactionBusy;
     private bool _uploadingFiles;
     private bool _stickerTrayOpen;
@@ -280,6 +282,24 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             VerticalAlignment = VerticalAlignment.Center
         };
         _thinkingDots = UiMotion.CreateTypingDots();
+        var stopInlineBtn = new Button
+        {
+            Content = "停止",
+            Padding = new Thickness(7, 1),
+            MinHeight = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(10),
+            FontSize = 10.5,
+            FontWeight = FontWeight.SemiBold,
+            Background = new SolidColorBrush(Color.Parse("#FFEF4D5A")),
+            Foreground = Brushes.White,
+            BorderThickness = new Thickness(0),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0)
+        };
+        ToolTip.SetTip(stopInlineBtn, "停止这轮回复（继续打字可直接追加发送）");
+        stopInlineBtn.Click += async (_, _) => await StopReplyAsync();
         _thinkingBubble = new Border
         {
             IsVisible = false,
@@ -293,7 +313,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             Child = new StackPanel
             {
                 Orientation = Orientation.Horizontal, Spacing = 7,
-                Children = { _thinkingDots, _thinkingLabel }
+                Children = { _thinkingDots, _thinkingLabel, stopInlineBtn }
             }
         };
 
@@ -393,8 +413,8 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
 
         // ---- 4. Floating Bold-Line Quick Sticker Picker Tray ----
         _stickerTabAll = CreateStickerTab("全部", StickerFilterMode.All);
-        _stickerTabBuiltIn = CreateStickerTab("内置", StickerFilterMode.BuiltIn);
-        _stickerTabUser = CreateStickerTab("我的", StickerFilterMode.User);
+        _stickerTabBuiltIn = CreateStickerTab("普莱", StickerFilterMode.BuiltIn);
+        _stickerTabUser = CreateStickerTab("自定义", StickerFilterMode.User);
         var closeTrayBtn = CreateBarIconButton(PryIcons.Close, "关闭表情面板", () => SetStickerTrayOpen(false));
         closeTrayBtn.Width = 24; closeTrayBtn.Height = 24; closeTrayBtn.MinHeight = 24;
 
@@ -644,6 +664,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         var previousExpandRight = _viewportExpandRight;
         var previousTopmost = _preferences.AlwaysOnTop;
         _preferences = preferences;
+        _sound.Enabled = preferences.IsSoundEnabled;
 
         if (previousTopmost != preferences.AlwaysOnTop)
         {
@@ -1074,6 +1095,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         _noticeCts?.Cancel();
         _noticeCts?.Dispose();
         _bitmaps.Clear();
+        _sound.Dispose();
         DetachOverlayOwner();
         try { _overlayWindow.Close(); } catch { }
         try { Close(); } catch { }
@@ -1106,6 +1128,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             _toastClipHost.IsVisible = false;
 
         _motion.SetMode(target);
+        _sound.Play(expanded ? DesktopPetSoundEffect.ExpandChat : DesktopPetSoundEffect.CollapseChat);
         if (expanded)
             SyncViewportMode(allowShrink: false);
         UpdateStarTooltip();
@@ -1191,9 +1214,9 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
     {
         var tip = _motion.Mode == DesktopPetMode.BowIdle
             ? "点四角星展开输入条 · 点蝶翼互动 · 双击戳一戳"
-            : (_replyBusy
-                ? "点击黄色四角星停止当前回复（Esc）"
-                : (HasDraftToSend ? "点击黄色四角星发送消息（Enter）" : "点击黄色四角星收起为蝴蝶结（Esc）"));
+            : (HasDraftToSend
+                ? (_replyBusy ? "点击黄色四角星追加发送消息（Enter）" : "点击黄色四角星发送消息（Enter）")
+                : (_replyBusy ? "点击黄色四角星停止当前回复（Esc）" : "点击黄色四角星收起为蝴蝶结（Esc）"));
         ToolTip.SetTip(_bowControl.VisualControl, tip);
     }
 
@@ -1229,16 +1252,19 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         {
             _pasteKeyPending = false;
             _motion.TriggerBulkPaste(delta);
+            _sound.Play(DesktopPetSoundEffect.BulkPaste);
         }
         else if (delta > 0)
         {
             _pasteKeyPending = false;
             _motion.TriggerTypingInput(delta);
+            _sound.Play(DesktopPetSoundEffect.TypingInput);
         }
         else
         {
             _pasteKeyPending = false;
             _motion.TriggerTypingDelete(-delta);
+            _sound.Play(DesktopPetSoundEffect.TypingDelete);
         }
         UpdateFrameTimerPace();
     }
@@ -1319,6 +1345,8 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             _frameTimer.Stop();
             return;
         }
+        if (_bowControl.PreferredFrameIntervalMs is { } stageInterval && stageInterval > 0)
+            intervalMs = Math.Min(intervalMs, stageInterval);
         var target = TimeSpan.FromMilliseconds(intervalMs);
         if (_frameTimer.Interval != target)
             _frameTimer.Interval = target;
@@ -1457,7 +1485,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
                 [
                     new FilePickerFileType("支持的图片与文档")
                     {
-                        Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.txt", "*.md", "*.csv", "*.docx"]
+                        Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.txt", "*.md", "*.csv", "*.docx"]
                     }
                 ]
             });
@@ -1504,10 +1532,15 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
                 await using var stream = File.OpenRead(path);
                 var mime = ResolveMimeType(path);
                 var uploaded = await _api.UploadAsync(stream, Path.GetFileName(path), mime);
-                Bitmap? preview = null;
+                DecodedImageAsset? preview = null;
                 if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
                 {
-                    try { preview = new Bitmap(path); } catch { }
+                    try
+                    {
+                        var bytes = await File.ReadAllBytesAsync(path);
+                        preview = await Task.Run(() => DecodedImageAsset.Decode(bytes, maxAnimatedEdgePx: 128));
+                    }
+                    catch { }
                 }
                 _attachments.Add(new StagedPetAttachment(uploaded, preview));
                 added++;
@@ -1517,6 +1550,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             if (added > 0)
             {
                 _motion.TriggerBulkPaste(12);
+                _sound.Play(DesktopPetSoundEffect.BulkPaste);
                 ShowFloatingNotice($"已放好 {added} 个附件，点黄色四角星或按 Enter 发送", 3.4);
                 FocusComposer();
             }
@@ -1542,11 +1576,14 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             };
             if (staged.Preview is not null)
             {
+                var previewImg = new Image { Stretch = Stretch.UniformToFill };
+                RenderOptions.SetBitmapInterpolationMode(previewImg, BitmapInterpolationMode.MediumQuality);
+                AnimatedImagePlayer.Bind(previewImg, staged.Preview);
                 row.Children.Add(new Border
                 {
                     Width = 22, Height = 22, CornerRadius = new CornerRadius(5), ClipToBounds = true,
                     BorderBrush = OutlinePlum, BorderThickness = new Thickness(1.5),
-                    Child = new Image { Source = staged.Preview, Stretch = Stretch.UniformToFill }
+                    Child = previewImg
                 });
             }
             row.Children.Add(new TextBlock
@@ -1623,6 +1660,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         _stickerTrayOpen = open;
         _stickerTrayHost.IsVisible = open;
         _stickerButton.Classes.Set("active", open);
+        if (open) _sound.Play(DesktopPetSoundEffect.SoftClick);
         if (open) _floatingBubblesHost.IsVisible = false;
         else if (_motion.Mode == DesktopPetMode.ChatOpen) _floatingBubblesHost.IsVisible = true;
     }
@@ -1648,6 +1686,8 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
 
     private void RenderStickerGrid()
     {
+        var charName = _character?.Name?.Trim();
+        _stickerTabBuiltIn.Content = string.IsNullOrWhiteSpace(charName) ? "普莱" : charName;
         _stickerTabAll.Classes.Set("active", _stickerFilter == StickerFilterMode.All);
         _stickerTabBuiltIn.Classes.Set("active", _stickerFilter == StickerFilterMode.BuiltIn);
         _stickerTabUser.Classes.Set("active", _stickerFilter == StickerFilterMode.User);
@@ -1655,7 +1695,10 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         _stickerGrid.Children.Clear();
         var filtered = _stickers.Where(item =>
             _stickerFilter == StickerFilterMode.All ||
-            (_stickerFilter == StickerFilterMode.BuiltIn && item.Source == StickerSource.BuiltIn) ||
+            (_stickerFilter == StickerFilterMode.BuiltIn && item.Source == StickerSource.BuiltIn &&
+             (string.IsNullOrWhiteSpace(charName) ||
+              string.Equals(Pry.Core.Expression.StickerCatalog.NormalizePackName(item.Pack, item.Source), charName, StringComparison.OrdinalIgnoreCase) ||
+              !_stickers.Any(s => s.Source == StickerSource.BuiltIn && string.Equals(Pry.Core.Expression.StickerCatalog.NormalizePackName(s.Pack, s.Source), charName, StringComparison.OrdinalIgnoreCase)))) ||
             (_stickerFilter == StickerFilterMode.User && item.Source == StickerSource.User)).ToArray();
 
         if (filtered.Length == 0)
@@ -1696,15 +1739,17 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
 
     private async Task SendStickerAsync(string stickerId)
     {
-        if (_sendingTurn || _replyBusy) return;
+        if (_sendingTurn || _stoppingTurn) return;
         if (_conversationId is null) await SyncInitialContextAsync();
         if (_conversationId is not { } room) return;
 
+        var wasAlreadyBusy = _replyBusy;
         _sendingTurn = true;
         var revision = _roomRevision;
         try
         {
             _motion.TriggerStarSendBurst();
+            _sound.Play(DesktopPetSoundEffect.SendMessage);
             SetReplyBusy(true);
             await _api.SubmitTurnAsync(room, new SubmitTurnRequest("", stickerId, false));
             _syncBus?.PublishTurnSubmitted(room);
@@ -1712,7 +1757,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         }
         catch (Exception ex)
         {
-            SetReplyBusy(false);
+            SetReplyBusy(wasAlreadyBusy);
             ShowFloatingNotice(NoticeContentFactory.StatusText(ex), 3.8);
         }
         finally
@@ -1860,14 +1905,14 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
 
     private async Task LoadImageIntoAsync(Image target, string relativeUrl)
     {
-        if (_bitmaps.TryGet(relativeUrl, out var cached) && cached is not null)
+        if (_bitmaps.TryGetMedia(relativeUrl, out var cached) && cached is not null)
         {
-            target.Source = cached;
+            AnimatedImagePlayer.Bind(target, cached);
             return;
         }
-        var loaded = await _bitmaps.GetAsync(relativeUrl);
+        var loaded = await _bitmaps.GetMediaAsync(relativeUrl);
         if (loaded is null || _disposed) return;
-        await Dispatcher.UIThread.InvokeAsync(() => target.Source = loaded);
+        await Dispatcher.UIThread.InvokeAsync(() => AnimatedImagePlayer.Bind(target, loaded));
     }
 
     // ---- Bow & Integrated Star Send/Stop/Collapse Pointer Interactions ----
@@ -1949,9 +1994,9 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
 
         // Integrated Yellow 4-Pointed Star click behavior:
         // - BowIdle -> expand black input bar!
-        // - ChatOpen + generating -> stop current reply!
-        // - ChatOpen + has text/attachments -> SEND message!
-        // - ChatOpen + empty -> collapse back into the blue bow!
+        // - ChatOpen + has text/attachments -> SEND / APPEND follow-up message (even while replying)!
+        // - ChatOpen + empty + generating -> stop current reply!
+        // - ChatOpen + empty + idle -> collapse back into the blue bow!
         if (_pointerDownZone == DesktopPetHitZone.Star || _motion.Mode == DesktopPetMode.ChatOpen)
         {
             CancelBowTapDelay();
@@ -1959,13 +2004,13 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             {
                 SetChatExpanded(true);
             }
-            else if (_replyBusy)
-            {
-                _ = StopReplyAsync();
-            }
             else if (HasDraftToSend)
             {
                 _ = SendCurrentMessageAsync();
+            }
+            else if (_replyBusy)
+            {
+                _ = StopReplyAsync();
             }
             else
             {
@@ -1984,6 +2029,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             }
 
             var twirled = _motion.TriggerBowPlayfulTap();
+            _sound.Play(twirled ? DesktopPetSoundEffect.BowTwirl : DesktopPetSoundEffect.BowTap);
             if (twirled)
                 ShowMiniToast(_character?.Name ?? "普莱", "转了个蝴蝶结圈圈 ✨（点中间四角星开始聊天）", 3.6);
 
@@ -2086,6 +2132,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             _motion.TriggerBowPlayfulTap();
             _motion.TriggerBowPlayfulTap();
             _motion.TriggerBowPlayfulTap();
+            _sound.Play(DesktopPetSoundEffect.BowTwirl);
         };
 
         var openMain = new MenuItem { Header = "打开完整主窗口" };
@@ -2103,6 +2150,14 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
 
         var topmostItem = new MenuItem { Header = _preferences.AlwaysOnTop ? "✓ 始终置顶" : "始终置顶" };
         topmostItem.Click += async (_, _) => await UpdatePetPreferenceAsync(_preferences with { AlwaysOnTop = !_preferences.AlwaysOnTop });
+
+        var soundItem = new MenuItem { Header = _preferences.IsSoundEnabled ? "✓ 交互音效" : "交互音效" };
+        soundItem.Click += async (_, _) =>
+        {
+            var nextSound = !_preferences.IsSoundEnabled;
+            await UpdatePetPreferenceAsync(_preferences with { SoundEnabled = nextSound ? null : false });
+            if (nextSound) _sound.Play(DesktopPetSoundEffect.BowTap);
+        };
 
         var lockItem = new MenuItem { Header = _mouseLease.ClickThroughLocked ? "✓ 穿透锁定（托盘可解除）" : "穿透锁定（忽略鼠标点击）" };
         lockItem.Click += (_, _) => SetClickThroughLocked(!_mouseLease.ClickThroughLocked);
@@ -2153,7 +2208,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
             {
                 toggleChat, pokeItem, actionsItem, twirlItem,
                 new Separator(),
-                openMain, petSwitchMenu, dirItem, topmostItem, lockItem, scaleMenu,
+                openMain, petSwitchMenu, dirItem, topmostItem, soundItem, lockItem, scaleMenu,
                 new Separator(),
                 hideItem
             }
@@ -2260,6 +2315,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
     private async Task TriggerInteractionAsync(string actionId, string label)
     {
         _motion.TriggerPokeBounce();
+        _sound.Play(DesktopPetSoundEffect.Poke);
         if (_conversationId is null) await SyncInitialContextAsync();
         if (_interactionBusy || _conversationId is not { } room) return;
 
@@ -2432,11 +2488,15 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         {
             var hadPrevious = _lastKnownAssistantMessageId > 0;
             _lastKnownAssistantMessageId = latestAssistant.Id;
-            if ((hadPrevious || popToastIfFolded) && _motion.Mode == DesktopPetMode.BowIdle)
+            if (hadPrevious || popToastIfFolded)
             {
-                var preview = !string.IsNullOrWhiteSpace(latestAssistant.Content) ? latestAssistant.Content.Trim() : "[发来一个表情]";
-                ShowMiniToast(_character?.Name ?? "普莱", preview, 5.5);
-                _motion.TriggerIncomingMessagePop(5.5);
+                _sound.Play(DesktopPetSoundEffect.ReceiveReply);
+                if (_motion.Mode == DesktopPetMode.BowIdle)
+                {
+                    var preview = !string.IsNullOrWhiteSpace(latestAssistant.Content) ? latestAssistant.Content.Trim() : "[发来一个表情]";
+                    ShowMiniToast(_character?.Name ?? "普莱", preview, 5.5);
+                    _motion.TriggerIncomingMessagePop(5.5);
+                }
             }
         }
     }
@@ -2497,7 +2557,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
 
     private async Task SendCurrentMessageAsync(bool immediate = false)
     {
-        if (_sendingTurn || _replyBusy) return;
+        if (_sendingTurn || _stoppingTurn) return;
         if (_conversationId is null) await SyncInitialContextAsync();
         if (_conversationId is not { } room) return;
 
@@ -2506,8 +2566,10 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         var staged = _attachments.ToArray();
         if (trimmed.Length == 0 && staged.Length == 0) return;
 
+        var wasAlreadyBusy = _replyBusy;
         _sendingTurn = true;
         _motion.TriggerStarSendBurst();
+        _sound.Play(DesktopPetSoundEffect.SendMessage);
         SetComposerTextProgrammatically("");
         _attachments.Clear();
         RebuildAttachmentsStrip();
@@ -2526,7 +2588,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         }
         catch (Exception ex)
         {
-            SetReplyBusy(false);
+            SetReplyBusy(wasAlreadyBusy);
             if (string.IsNullOrEmpty(_composerBox.Text)) SetComposerTextProgrammatically(raw);
             _attachments.AddRange(staged);
             RebuildAttachmentsStrip();
@@ -2540,17 +2602,23 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
 
     private async Task StopReplyAsync()
     {
-        if (_conversationId is not { } room) return;
+        if (_stoppingTurn || _conversationId is not { } room) return;
+        _stoppingTurn = true;
         try
         {
             await _api.CancelTurnAsync(room);
             SetReplyBusy(false);
+            _sound.Play(DesktopPetSoundEffect.SoftClick);
             _syncBus?.PublishTurnCancelled(room);
             ShowFloatingNotice("已停止这轮回复", 2.4);
         }
         catch (Exception ex)
         {
             ShowFloatingNotice(NoticeContentFactory.StatusText(ex), 3.6);
+        }
+        finally
+        {
+            _stoppingTurn = false;
         }
     }
 
@@ -2845,6 +2913,7 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
         ".png" => "image/png",
         ".jpg" or ".jpeg" => "image/jpeg",
         ".webp" => "image/webp",
+        ".gif" => "image/gif",
         ".txt" or ".md" => "text/plain",
         ".csv" => "text/csv",
         ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -2852,5 +2921,5 @@ public sealed class DesktopPetWindow : Window, IMessengerStreamSurface
     };
 
     private enum StickerFilterMode { All, BuiltIn, User }
-    private sealed record StagedPetAttachment(MediaAssetResponse Asset, Bitmap? Preview);
+    private sealed record StagedPetAttachment(MediaAssetResponse Asset, DecodedImageAsset? Preview);
 }

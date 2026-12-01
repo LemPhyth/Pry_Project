@@ -11,7 +11,9 @@ public sealed record CharacterDefinition
     public string CardName { get; init; } = "";
     public string UserName { get; init; } = "你";
     public required string Identity { get; init; }
+    public string Relationship { get; init; } = "";
     public required string Personality { get; init; }
+    public string HobbiesAndHabits { get; init; } = "";
     public required string SpeechStyle { get; init; }
     public IReadOnlyList<string> BehavioralRules { get; init; } = [];
     public IReadOnlyList<string> WorldFacts { get; init; } = [];
@@ -19,6 +21,7 @@ public sealed record CharacterDefinition
     public string Greeting { get; init; } = "你好。";
     public CharacterPromptMode PromptMode { get; init; } = CharacterPromptMode.Structured;
     public string LegacySystemPrompt { get; init; } = "";
+    public IReadOnlyList<CharacterPresetDialogue> LegacyPresetDialogues { get; init; } = [];
     public string? AvatarPath { get; init; }
     public ImageDisplayPreferences AvatarDisplay { get; init; } = new();
 }
@@ -76,6 +79,9 @@ public sealed record StickerDefinition
     public required string Name { get; init; }
     public required string FilePath { get; init; }
     public StickerSource Source { get; init; }
+    public string Pack { get; init; } = "";
+    public string MotionDescription { get; init; } = "";
+    public bool IsAnimated { get; init; }
     public IReadOnlyList<string> Emotions { get; init; } = [];
     public IReadOnlyList<string> Situations { get; init; } = [];
     public IReadOnlyList<string> AvoidWhen { get; init; } = [];
@@ -227,6 +233,9 @@ public sealed record UserPreferences
     /// 不是默认路径。关掉不撤销已经学到的东西，只关掉入口。
     /// </summary>
     public bool ExplicitExpressionFeedback { get; init; }
+
+    /// <summary>用户主动删除的内置预设角色 ID 列表，防止重启后静默复活；点击「补充预设角色」会从中移除。</summary>
+    public IReadOnlyList<string> DismissedBuiltInCharacterIds { get; init; } = [];
 }
 
 public sealed record ThemePreferences

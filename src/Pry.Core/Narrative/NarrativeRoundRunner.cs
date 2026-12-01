@@ -200,14 +200,23 @@ public sealed class NarrativeRoundRunner
         {
             var binding = action.Binding!;
             var slice = commit.NarrativeProse.Substring(binding.ResolvedOffset!.Value, binding.QuotedText.Length);
-            var parts = SplitNaturalContiguous(slice, action.PlannedSegmentCount);
-            for (var i = 0; i < parts.Count; i++)
+            var hasSticker = !string.IsNullOrWhiteSpace(action.StickerId);
+            var standaloneSticker = hasSticker && action.PlannedSegmentCount >= 2;
+            var textPartCount = standaloneSticker ? action.PlannedSegmentCount - 1 : action.PlannedSegmentCount;
+            var parts = SplitNaturalContiguous(slice, textPartCount);
+            var totalSegments = standaloneSticker ? parts.Count + 1 : parts.Count;
+            for (var i = 0; i < totalSegments; i++)
             {
+                var isTrailingSticker = standaloneSticker && i == parts.Count;
                 var segment = new DeliverySegment
                 {
                     InstanceId = commit.InstanceId, ConversationId = commit.ConversationId,
                     CommitId = commit.CommitId, ActionId = action.ActionId, SegmentIndex = i,
-                    State = DeliverySegmentState.Pending, Text = parts[i],
+                    State = DeliverySegmentState.Pending,
+                    Text = isTrailingSticker ? "" : parts[i],
+                    StickerId = isTrailingSticker || (hasSticker && !standaloneSticker && i == parts.Count - 1)
+                        ? action.StickerId
+                        : null,
                     OwnershipEpoch = commit.OwnershipEpoch,
                 };
                 if (_history is null)

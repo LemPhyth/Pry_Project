@@ -11,8 +11,7 @@ public sealed class MediaAssetStore(IConfiguration configuration)
 {
     public const long LargeFileWarningBytes = 10 * 1024 * 1024;
     private readonly SemaphoreSlim _cleanupGate = new(1, 1);
-    private readonly string _directory = Path.Combine(Path.GetFullPath(configuration["Pry:DataDirectory"] ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PryCompanion")), "media");
+    private readonly string _directory = Path.Combine(RuntimeDescriptorService.ResolveDataDirectory(configuration), "media");
 
     /// <summary>运行期单文件上限，只能在 <see cref="MediaUploadLimits.CeilingUploadBytes"/> 以下收紧。
     /// 请求体在到达本方法之前已被端点上限与 <c>FormOptions</c> 夹住，这里是给出稳定错误码的那一层。</summary>

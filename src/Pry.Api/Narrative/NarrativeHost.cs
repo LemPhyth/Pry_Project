@@ -153,11 +153,23 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
                     : "由已提交角色叙事产生的意图已到期，不是用户指令或已兑现承诺：" + due.Topic + "\n")
                 + "现在没有新的用户发言，perceivedSeqs 必须为空。到期只触发评估，不要求发送。"
                 + "不要声称已经发送或用户已回应；无外发资格时只推进自己的处境。";
+        var eligibleStickers = worldOnly
+            ? Array.Empty<StickerDefinition>()
+            : components.Stickers.EligibleForCharacter(character);
+        var userStickerIds = due is null
+            ? turn.Inputs.Select(i => i.Input?.StickerId).Where(id => !string.IsNullOrWhiteSpace(id)).Cast<string>().ToArray()
+            : Array.Empty<string>();
+        var userStickerEmotions = userStickerIds
+            .Select(id => components.Stickers.Find(id))
+            .Where(s => s is not null)
+            .SelectMany(s => s!.Emotions.Prepend(s.Name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         var payloads = new NarrativeContextPayloads
         {
             Identity = identity, OutputRules = ModelNarrator.RulesForVersion(proposalVersion)
                 + (continuity is null ? "" : "\n角色信念可能错误，虚构不是用户事实；提议不是同意或已完成行为。近况和表达经验仅供参考，不覆盖Canon、当前更正或系统约束。")
-                + (worldOnly ? "\n宿主本轮禁止外发。只能mode=silence或deferred推进自身处境，不说话、不生成「」聊天原话、不假设已联系用户。" : ""),
+                + (worldOnly ? "\n宿主本轮禁止外发。只能mode=silence或deferred推进自身处境，不说话、不生成「」聊天原话、不假设已联系用户。" : CharacterStickerPolicy.BuildPromptGuidance(character.Name, eligibleStickers)),
             Budget = budget, MemoryExcerpts = memory,
             ImagePaths = due is null && nativeVision ? imagePaths : [],
             CurrentEvent = new NarrativeContextUnit(due is null ? "input:" + refs[0].MessageId : "intent:" + due.Id,
@@ -176,7 +188,11 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         var historyMessages = compactLocal
             ? contextHistory.Select(x => x with { Content = FormatHistoryMessage(x, components.Stickers) }).ToArray()
             : null;
-        var runner = new NarrativeRoundRunner(new ModelNarrator(model, proposalVersion, historyMessages), Writer);
+        var presetDialogues = character.PromptMode == CharacterPromptMode.Legacy && character.LegacyPresetDialogues.Count > 0
+            ? character.LegacyPresetDialogues
+            : null;
+        var runner = new NarrativeRoundRunner(new ModelNarrator(model, proposalVersion, historyMessages, presetDialogues,
+            eligibleStickers, userStickerIds.Length > 0, userStickerEmotions, contextHistory), Writer);
         var round = await runner.RunAsync(request, payloads, TimeSpan.FromSeconds(120), turn.At, token);
         token.ThrowIfCancellationRequested();
         if (!round.Accepted || round.Draft is null)
@@ -193,7 +209,7 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
                 "回复生成未通过结构校验，请稍后重试。");
         }
         var commit = NarrativeRoundRunner.BuildCommit(round.Draft, request, turn.At, Writer);
-        var messages = round.HistoryEntries.Select(x => new RuntimePlannedMessage(x.SegmentIndex, x.Text, null)).ToArray();
+        var messages = round.HistoryEntries.Select(x => new RuntimePlannedMessage(x.SegmentIndex, x.Text, x.StickerId)).ToArray();
         var worldUpdated = continuity is not null && (due is not null || commit.Continuity!.Changes.Count > 0
             || commit.KnowledgeCandidates.Count > 0 || commit.Intents.Count > 0);
         var emitted = round.Assembly!.Segments.Where(x => x.IsPresent).SelectMany(x => x.SourceRefs).ToHashSet(StringComparer.Ordinal);
@@ -439,7 +455,17 @@ public sealed partial class NarrativeHost(MemoryDatabase database, BackendRuntim
         var sticker = stickers.Find(stickerId);
         if (sticker is null) return $"[表情：{stickerId}]";
         var emotions = sticker.Emotions.Count == 0 ? "" : $"（{string.Join("、", sticker.Emotions)}）";
-        return $"[表情：{sticker.Name}{emotions}]";
+        var motion = sticker.MotionDescription?.Trim();
+        var animated = sticker.IsAnimated || StickerCatalog.IsAnimatedPath(sticker.FilePath);
+        if (animated)
+        {
+            return string.IsNullOrWhiteSpace(motion)
+                ? $"[动图表情：{sticker.Name}{emotions}]"
+                : $"[动图表情：{sticker.Name}；动态画面：{motion}{emotions}]";
+        }
+        return string.IsNullOrWhiteSpace(motion)
+            ? $"[表情：{sticker.Name}{emotions}]"
+            : $"[表情：{sticker.Name}；画面：{motion}{emotions}]";
     }
 
     private static string FormatHistoryMessage(ChatMessage message, StickerCatalog stickers)

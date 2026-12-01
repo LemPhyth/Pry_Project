@@ -12,7 +12,9 @@
 | [`architecture.md`](architecture.md) | `Pry.App` / `Pry.Client` / `Pry.Contracts` / `Pry.Api` / `Pry.Core` 分层职责 |
 | [`api-v1.md`](api-v1.md) | HTTP / JSON / SSE 本地接口契约 |
 | [`role-driven-companion.md`](role-driven-companion.md) | 角色驱动陪伴、互动与桌宠设计需求 |
-| [`sticker-library.md`](sticker-library.md) | 表情库目录、稳定 ID 与触发规则 |
+| [`built-in-stickers-guide.md`](built-in-stickers-guide.md) | 添加与制作内置表情规范（目录/自动发现/纯文本零图机制/EmoteLab 合规） |
+| [`desktop-pet-authoring-guide.md`](desktop-pet-authoring-guide.md) | 桌宠制作与适配规范（静态图/GIF/逐帧序列/Sprite Sheet `pet.json` 与矢量插件） |
+| [`sticker-library.md`](sticker-library.md) | 表情库早期字段概览（以 `built-in-stickers-guide.md` 为准） |
 | [`narrative-storage-contract.md`](narrative-storage-contract.md) | Narrator v2 持久化与状态契约 |
 | [`memory-message-deletion-separation.md`](memory-message-deletion-separation.md) | 删消息与删记忆分离、`orphaned` 与撤销语义 |
 | [`legacy-chain-deprecation.md`](legacy-chain-deprecation.md) | `HDS-010` 旧主链退役与快照锚点登记 |

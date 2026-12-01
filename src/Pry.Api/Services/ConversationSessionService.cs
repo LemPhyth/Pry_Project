@@ -135,6 +135,8 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
             _undo.TryRemove(conversationId, out _);
             if (_sessions.TryRemove(conversationId, out var lazy) && lazy.IsValueCreated)
                 await (await lazy.Value).Runtime.DisposeAsync();
+            if (_eventLogs.TryRemove(conversationId, out var log))
+                log.Complete();
         }
         finally { gate.Release(); }
     }
@@ -351,6 +353,8 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
     public async ValueTask DisposeAsync()
     {
         await ResetAsync();
+        foreach (var log in _eventLogs.Values) log.Complete();
+        _eventLogs.Clear();
         foreach (var gate in _commandGates.Values) gate.Dispose();
         _commandGates.Clear();
         _lifecycleGate.Dispose();
@@ -377,8 +381,9 @@ public sealed class ConversationSessionService(MemoryDatabase database, BackendR
         foreach (var lazy in _sessions.Values)
             if (lazy.IsValueCreated) try { var session = await lazy.Value; await session.Runtime.DisposeAsync(); } catch { }
         _sessions.Clear();
-        // 清掉的只是进程内实例；序号与补投窗口在 protocol_events 里，重配置不再让客户端游标作废。
-        _undo.Clear(); _eventLogs.Clear();
+        // 保留 _eventLogs：重配置（如保存偏好、移动桌宠、编辑角色或表情）只重建会话运行时，
+        // 不能替换事件日志实例，否则已连接的 SSE 订阅者会留在旧实例上被心跳掩盖，收不到后续回复与主动消息。
+        _undo.Clear();
     }
 
     private sealed record ResolvedInteraction(string? Text, string Outcome, string? ExpressionIntent);

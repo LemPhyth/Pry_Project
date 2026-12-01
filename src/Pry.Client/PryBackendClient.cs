@@ -154,6 +154,7 @@ public sealed class PryBackendClient
     public Task<IReadOnlyList<CharacterSummaryResponse>> GetCharactersAsync(CancellationToken token = default) => GetAsync<IReadOnlyList<CharacterSummaryResponse>>("api/v1/characters", token);
     public Task<CharacterResponse> GetCharacterAsync(string id, CancellationToken token = default) => GetAsync<CharacterResponse>($"api/v1/characters/{Escape(id)}", token);
     public Task<CharacterResponse> CreateCharacterAsync(SaveCharacterRequest request, CancellationToken token = default) => SendAsync<CharacterResponse>(HttpMethod.Post, "api/v1/characters", request, token);
+    public Task<CharacterResponse> RestorePresetCharacterAsync(bool resetIfExists = false, CancellationToken token = default) => SendAsync<CharacterResponse>(HttpMethod.Post, "api/v1/characters/restore-preset", new RestorePresetCharacterRequest(resetIfExists), token);
     public Task<CharacterResponse> UpdateCharacterAsync(string id, SaveCharacterRequest request, CancellationToken token = default) => SendAsync<CharacterResponse>(HttpMethod.Put, $"api/v1/characters/{Escape(id)}", request, token);
     public Task DeleteCharacterAsync(string id, CancellationToken token = default) => SendNoContentAsync(HttpMethod.Delete, $"api/v1/characters/{Escape(id)}", null, token);
     public Task<InteractionProfileResponse> GetInteractionProfileAsync(string characterId,
@@ -191,7 +192,15 @@ public sealed class PryBackendClient
     public Task<ModelProfileResponse> UpdateNetworkModelAsync(string id, SaveNetworkModelRequest request, CancellationToken token = default) => SendAsync<ModelProfileResponse>(HttpMethod.Put, $"api/v1/models/network/{Escape(id)}", request, token);
     public Task DeleteNetworkModelAsync(string id, CancellationToken token = default) => SendNoContentAsync(HttpMethod.Delete, $"api/v1/models/network/{Escape(id)}", null, token);
     public Task<IReadOnlyList<StickerResponse>> GetStickersAsync(CancellationToken token = default) => GetAsync<IReadOnlyList<StickerResponse>>("api/v1/stickers", token);
-    public Task<StickerResponse> ImportStickerAsync(string mediaId, string name, IReadOnlyList<string>? emotions = null, CancellationToken token = default) => SendAsync<StickerResponse>(HttpMethod.Post, "api/v1/stickers", new ImportStickerRequest(mediaId, name, emotions), token);
+    public Task<StickerPacksResponse> GetStickerPacksAsync(CancellationToken token = default) => GetAsync<StickerPacksResponse>("api/v1/stickers/packs", token);
+    public Task<StickerPacksResponse> CreateStickerPackAsync(string name, CancellationToken token = default) => SendAsync<StickerPacksResponse>(HttpMethod.Post, "api/v1/stickers/packs", new CreateStickerPackRequest(name), token);
+    public Task<StickerPacksResponse> RenameStickerPackAsync(string oldName, string newName, CancellationToken token = default) => SendAsync<StickerPacksResponse>(HttpMethod.Put, $"api/v1/stickers/packs/{Escape(oldName)}", new RenameStickerPackRequest(newName), token);
+    public Task<StickerPacksResponse> DeleteStickerPackAsync(string name, CancellationToken token = default) => SendAsync<StickerPacksResponse>(HttpMethod.Delete, $"api/v1/stickers/packs/{Escape(name)}", null, token);
+    public Task<BuiltInStickersInfoResponse> GetBuiltInStickersInfoAsync(CancellationToken token = default) => GetAsync<BuiltInStickersInfoResponse>("api/v1/stickers/builtin-info", token);
+    public Task<StickerResponse> ImportStickerAsync(string mediaId, string name, IReadOnlyList<string>? emotions = null, CancellationToken token = default, string? pack = null, string? motionDescription = null) => SendAsync<StickerResponse>(HttpMethod.Post, "api/v1/stickers", new ImportStickerRequest(mediaId, name, emotions) { Pack = pack, MotionDescription = motionDescription }, token);
+    public Task<StickerResponse> ImportBuiltInStickerAsync(string mediaId, string name, IReadOnlyList<string>? emotions = null, CancellationToken token = default, string? pack = null, string? motionDescription = null) => SendAsync<StickerResponse>(HttpMethod.Post, "api/v1/stickers/builtin/import", new ImportStickerRequest(mediaId, name, emotions) { Pack = pack, MotionDescription = motionDescription }, token);
+    public Task<DescribeStickerMotionResponse> DescribeStickerMotionAsync(string storyboardMediaId, string? fileName = null, CancellationToken token = default) => SendAsync<DescribeStickerMotionResponse>(HttpMethod.Post, "api/v1/stickers/describe-motion", new DescribeStickerMotionRequest(storyboardMediaId, fileName), token, longRequest: true);
+    public Task<IReadOnlyList<StickerResponse>> ReloadStickersAsync(CancellationToken token = default) => SendAsync<IReadOnlyList<StickerResponse>>(HttpMethod.Post, "api/v1/stickers/reload", null, token);
     public Task<StickerResponse> UpdateStickerAsync(string id, UpdateStickerRequest request, CancellationToken token = default) => SendAsync<StickerResponse>(HttpMethod.Put, $"api/v1/stickers/{Escape(id)}", request, token);
     public Task DeleteStickerAsync(string id, CancellationToken token = default) => SendNoContentAsync(HttpMethod.Delete, $"api/v1/stickers/{Escape(id)}", null, token);
     public Task<IReadOnlyList<MemoryRecord>> GetMemoriesAsync(string characterId, string? query = null, CancellationToken token = default) => GetAsync<IReadOnlyList<MemoryRecord>>($"api/v1/memories?characterId={Escape(characterId)}&query={Escape(query ?? "")}", token);
@@ -265,6 +274,12 @@ public sealed class PryBackendClient
 
     public Task<RestoreBackupResponse> RestoreBackupAsync(RestoreBackupRequest request, CancellationToken token = default) =>
         SendAsync<RestoreBackupResponse>(HttpMethod.Post, "api/v1/backup/restore", request, token, longRequest: true);
+
+    public Task<DataStorageLocationResponse> GetStorageLocationAsync(CancellationToken token = default) =>
+        GetAsync<DataStorageLocationResponse>("api/v1/backup/storage-location", token);
+
+    public Task<MigrateStorageLocationResponse> MigrateStorageLocationAsync(MigrateStorageLocationRequest request, CancellationToken token = default) =>
+        SendAsync<MigrateStorageLocationResponse>(HttpMethod.Post, "api/v1/backup/storage-location/migrate", request, token, longRequest: true);
 
     public async IAsyncEnumerable<ConversationEvent> ReadEventsAsync(string conversationId, long after = 0,
         [EnumeratorCancellation] CancellationToken token = default, TimeSpan? liveness = null)

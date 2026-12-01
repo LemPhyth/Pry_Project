@@ -166,15 +166,11 @@ public sealed class DesktopPetBowControl : Control, ICustomHitTest, IDesktopPetS
             context.DrawGeometry(StarYellowFlat, StarOutlinePen, StarGeom);
         }
 
-        // 5. Integrated Star Action Indicator (Send chevron rocks rigidly with the star when armed; Stop square when thinking!)
+        // 5. Integrated Star Action Indicator (Send chevron takes priority whenever user has a draft — even during thinking!
+        //    When thinking with an empty composer, shows the Stop square so clicking the star stops the current reply.)
         if (_motion.MorphProgress > 0.65)
         {
-            if (_motion.IsThinking)
-            {
-                var stopRect = new Rect(starX - 7.0, starY - 7.0, 14.0, 14.0);
-                context.DrawRectangle(DangerStopFlat, AccentDashPen, stopRect, 3.0, 3.0);
-            }
-            else if (_motion.SendArmedProgress > 0.08)
+            if (_motion.SendArmedProgress > 0.08)
             {
                 var glyphAngle = _motion.RigidStarWobbleDeg * _motion.MorphProgress;
                 var glyphScale = 1.0 + Math.Max(0, _motion.PasteSurgeAmount) * 0.12;
@@ -183,6 +179,11 @@ public sealed class DesktopPetBowControl : Control, ICustomHitTest, IDesktopPetS
                 {
                     context.DrawGeometry(null, SendGlyphPen, SendArrowGeom);
                 }
+            }
+            else if (_motion.IsThinking)
+            {
+                var stopRect = new Rect(starX - 7.0, starY - 7.0, 14.0, 14.0);
+                context.DrawRectangle(DangerStopFlat, AccentDashPen, stopRect, 3.0, 3.0);
             }
         }
 

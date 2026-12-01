@@ -47,6 +47,14 @@ The complete Qwen Research and FunASR model license texts are stored beside this
 
 The v0.1.0 public package does not contain model weights. Any future package that contains Qwen2.5-VL-3B is restricted to non-commercial distribution under its model license.
 
+## Built-in sticker pack attribution (EmoteLab)
+
+The default Pry sticker pack under `src/Pry.Resources/Stickers/` (54 static/animated stickers, also packaged in `Pry-v*-stickers-pry.zip`, `*-minimal-with-stickers.zip`, and `*-lite.zip`, and intentionally omitted from the clean framework `*-minimal.zip`) consists of chat-application **Output Content** created using **EmoteLab** and its built-in assets.
+
+- These stickers are **not** independent original artwork of the Pry author, are **not** licensed under `AGPL-3.0-only`, and are **excluded** from `ASSETS_LICENSE.md` and `FAN_CONTENT_POLICY.md`.
+- Usage remains governed by EmoteLab's End User License Agreement (EULA: https://emotelab.app/eula), including Section 5.8: do not extract or redistribute them as standalone reusable assets, do not claim ownership or exclusive rights over output derived from EmoteLab built-in assets, and **do not use them to train, fine-tune, or develop generative AI models** (including image generation models).
+- In Pry, sending a sticker transmits only its text name and emotion tags (e.g. `[表情：低电量（疲惫、没精神、电量不足、累瘫）]`) to the chat model; sticker image bytes are never sent to vision models or training pipelines.
+
 ## Upstream code reused in Pry
 
 Pry borrows architecture and mechanisms from researched projects. Verbatim or

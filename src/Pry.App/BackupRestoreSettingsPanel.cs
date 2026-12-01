@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -12,6 +13,24 @@ namespace Pry.App;
 public sealed class BackupRestoreSettingsPanel : UserControl
 {
     private readonly PryBackendClient _api;
+    private readonly Border _storageModeBadge = new()
+    {
+        CornerRadius = new CornerRadius(10),
+        Padding = new Thickness(10, 4),
+        VerticalAlignment = VerticalAlignment.Center
+    };
+    private readonly TextBlock _storageModeBadgeText = new() { FontSize = 12, FontWeight = FontWeight.SemiBold };
+    private readonly TextBlock _storageSummaryText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12.5 };
+    private readonly CheckBox _deleteOldDataCheck = new()
+    {
+        Content = "切换并重新启动后自动清理原数据目录（不留残留文件，推荐）",
+        IsChecked = true
+    };
+    private readonly Button _migrateStorageButton = new() { Content = "一键迁移到软件目录（便携模式）" };
+    private readonly Button _cancelMigrateButton = new() { Content = "取消", IsVisible = false };
+    private readonly Button _openDataFolderButton = new() { Content = "打开当前数据目录" };
+    private readonly TextBlock _storageStatusText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12.5 };
+
     private readonly TextBlock _dataDirectoryText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12.5 };
     private readonly TextBox _backupDirectoryBox = new() { Watermark = "留空则使用默认备份目录（与数据目录分离）" };
     private readonly Button _browseBackupButton = new() { Content = "选择目录" };
@@ -33,24 +52,56 @@ public sealed class BackupRestoreSettingsPanel : UserControl
     private readonly StackPanel _checksHost = new() { Spacing = 4 };
 
     private BackupOverviewResponse? _overview;
+    private DataStorageLocationResponse? _storageLocation;
+    private bool _migrateArmed;
     private bool _busy;
+
+    public event Func<Task>? StorageRestartRequested;
 
     public BackupRestoreSettingsPanel(PryBackendClient api)
     {
         _api = api;
+        _migrateStorageButton.Classes.Add("primary");
+        _migrateStorageButton.CornerRadius = new CornerRadius(15);
         _createBackupButton.Classes.Add("primary");
         _createBackupButton.CornerRadius = new CornerRadius(15);
         _restoreButton.Classes.Add("primary");
         _restoreButton.CornerRadius = new CornerRadius(15);
+        _storageModeBadge.Child = _storageModeBadgeText;
+        _storageModeBadge.Bind(Border.BackgroundProperty, this.GetResourceObservable("PrySelectionBrush"));
+        _storageSummaryText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("PryMutedBrush"));
+        _storageStatusText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("PryMutedBrush"));
         _dataDirectoryText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("PryMutedBrush"));
         _backupStatusText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("PryMutedBrush"));
         _restoreStatusText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("PryMutedBrush"));
 
+        _migrateStorageButton.Click += async (_, _) => await HandleMigrateStorageClickAsync();
+        _cancelMigrateButton.Click += (_, _) => DisarmMigrationConfirm();
+        _openDataFolderButton.Click += (_, _) => OpenCurrentDataFolder();
         _browseBackupButton.Click += async (_, _) => await PickFolderAsync(_backupDirectoryBox, "选择备份存放目录");
         _browseTargetButton.Click += async (_, _) => await PickFolderAsync(_restoreTargetBox, "选择恢复隔离目录");
         _refreshButton.Click += async (_, _) => await RefreshAsync();
         _createBackupButton.Click += async (_, _) => await CreateBackupAsync();
         _restoreButton.Click += async (_, _) => await RestoreBackupAsync();
+
+        var storageHeader = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10 };
+        storageHeader.Children.Add(PryUi.Heading("数据存储位置（用户文件夹 / 便携模式）"));
+        Grid.SetColumn(_storageModeBadge, 1);
+        storageHeader.Children.Add(_storageModeBadge);
+
+        var storageCard = Card(new StackPanel
+        {
+            Spacing = 12,
+            Children =
+            {
+                storageHeader,
+                PryUi.Hint("默认把聊天记录、记忆、表情与自定义桌宠保存在用户文件夹（重装/升级程序不丢数据）；若希望整套软件完全绿色化、随软件文件夹一并删除不留垃圾，可一键迁移到软件目录下的 PryData。"),
+                PryUi.InsetCard(_storageSummaryText),
+                _deleteOldDataCheck,
+                PryUi.Actions(_migrateStorageButton, _cancelMigrateButton, _openDataFolderButton),
+                _storageStatusText
+            }
+        });
 
         var backupDirRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
         backupDirRow.Children.Add(_backupDirectoryBox);
@@ -93,12 +144,13 @@ public sealed class BackupRestoreSettingsPanel : UserControl
             }
         });
 
-        Content = new StackPanel { Spacing = 18, Children = { backupCard, restoreCard } };
+        Content = new StackPanel { Spacing = 18, Children = { storageCard, backupCard, restoreCard } };
         AttachedToVisualTree += async (_, _) => await RefreshAsync();
     }
 
     public string BackupStatusMessage => _backupStatusText.Text ?? "";
     public string RestoreStatusMessage => _restoreStatusText.Text ?? "";
+    public string StorageStatusMessage => _storageStatusText.Text ?? "";
     public int DisplayedBundleCount => _overview?.Bundles.Count ?? 0;
 
     public async Task RefreshAsync()
@@ -107,6 +159,17 @@ public sealed class BackupRestoreSettingsPanel : UserControl
         SetBusy(true);
         try
         {
+            try
+            {
+                _storageLocation = await _api.GetStorageLocationAsync();
+                UpdateStorageLocationUi();
+            }
+            catch (Exception storageError)
+            {
+                var presented = PryErrorPresenter.Describe(storageError);
+                _storageStatusText.Text = $"读取存储位置失败：{presented.Headline}";
+            }
+
             var customDir = string.IsNullOrWhiteSpace(_backupDirectoryBox.Text) ? null : _backupDirectoryBox.Text.Trim();
             _overview = await _api.GetBackupOverviewAsync(customDir);
             _dataDirectoryText.Text = $"当前数据目录：{_overview.DataDirectory}";
@@ -266,9 +329,130 @@ public sealed class BackupRestoreSettingsPanel : UserControl
         if (!string.IsNullOrWhiteSpace(path)) target.Text = path;
     }
 
+    private void UpdateStorageLocationUi()
+    {
+        if (_storageLocation is null)
+        {
+            _storageModeBadgeText.Text = "状态未知";
+            _storageSummaryText.Text = "暂时未能获取当前数据存储位置。";
+            _migrateStorageButton.IsEnabled = false;
+            _deleteOldDataCheck.IsEnabled = false;
+            _cancelMigrateButton.IsVisible = false;
+            _openDataFolderButton.IsEnabled = !string.IsNullOrWhiteSpace(_overview?.DataDirectory);
+            return;
+        }
+
+        var isPortable = string.Equals(_storageLocation.Mode, DataStorageModes.Portable, StringComparison.OrdinalIgnoreCase);
+        var isCustom = string.Equals(_storageLocation.Mode, DataStorageModes.CustomOverride, StringComparison.OrdinalIgnoreCase);
+
+        _storageModeBadgeText.Text = isPortable
+            ? "便携模式（软件目录）"
+            : isCustom
+                ? "自定义目录（启动参数）"
+                : "默认模式（用户文件夹）";
+
+        var lines = new List<string>
+        {
+            $"当前生效目录：{_storageLocation.CurrentDataDirectory}",
+            $"默认用户目录：{_storageLocation.UserProfileDirectory}",
+            $"软件便携目录：{_storageLocation.PortableDirectory}"
+        };
+        if (!_storageLocation.CanSwitchMode && !string.IsNullOrWhiteSpace(_storageLocation.CannotSwitchReason))
+            lines.Add($"说明：{_storageLocation.CannotSwitchReason}");
+        _storageSummaryText.Text = string.Join("\n", lines);
+
+        if (!_migrateArmed)
+        {
+            _migrateStorageButton.Content = isPortable
+                ? "一键迁回默认用户文件夹"
+                : "一键迁移到软件目录（便携模式）";
+            _cancelMigrateButton.IsVisible = false;
+        }
+
+        _migrateStorageButton.IsEnabled = !_busy && _storageLocation.CanSwitchMode;
+        _deleteOldDataCheck.IsEnabled = !_busy && _storageLocation.CanSwitchMode;
+        _openDataFolderButton.IsEnabled = !_busy && !string.IsNullOrWhiteSpace(_storageLocation.CurrentDataDirectory);
+    }
+
+    private async Task HandleMigrateStorageClickAsync()
+    {
+        if (_busy || _storageLocation is null || !_storageLocation.CanSwitchMode) return;
+        var isPortable = string.Equals(_storageLocation.Mode, DataStorageModes.Portable, StringComparison.OrdinalIgnoreCase);
+        var targetMode = isPortable ? DataStorageModes.UserProfile : DataStorageModes.Portable;
+        var targetDir = isPortable ? _storageLocation.UserProfileDirectory : _storageLocation.PortableDirectory;
+
+        if (!_migrateArmed)
+        {
+            _migrateArmed = true;
+            _migrateStorageButton.Content = "确认立即迁移并重载";
+            _cancelMigrateButton.IsVisible = true;
+            _storageStatusText.Text = _deleteOldDataCheck.IsChecked == true
+                ? $"即将把所有聊天记录、记忆、设置、表情、加密 API 密钥与自定义桌宠完整核对后迁移至：{targetDir}，并在重载生效后自动清空原数据目录。再次点击「确认立即迁移并重载」开始。"
+                : $"即将把所有数据完整核对后迁移至：{targetDir}（原数据目录将保留作留底）。再次点击「确认立即迁移并重载」开始。";
+            return;
+        }
+
+        _migrateArmed = false;
+        _cancelMigrateButton.IsVisible = false;
+        SetBusy(true);
+        _storageStatusText.Text = "正在创建在线一致性快照、校验 SHA-256 与数据库完整性并迁移…";
+        try
+        {
+            var result = await _api.MigrateStorageLocationAsync(
+                new MigrateStorageLocationRequest(targetMode, _deleteOldDataCheck.IsChecked == true));
+            _storageStatusText.Text = result.StatusDetail;
+            if (StorageRestartRequested is not null)
+            {
+                _storageStatusText.Text = $"{result.StatusDetail} 正在自动重载后端并切换到新目录…";
+                await StorageRestartRequested.Invoke();
+                return;
+            }
+            _storageLocation = await _api.GetStorageLocationAsync();
+        }
+        catch (Exception error)
+        {
+            var presented = PryErrorPresenter.Describe(error);
+            _storageStatusText.Text = $"迁移未完成：{presented.Headline}（{presented.Body}）";
+        }
+        finally
+        {
+            SetBusy(false);
+            UpdateStorageLocationUi();
+        }
+    }
+
+    private void DisarmMigrationConfirm()
+    {
+        if (!_migrateArmed) return;
+        _migrateArmed = false;
+        _cancelMigrateButton.IsVisible = false;
+        _storageStatusText.Text = "已取消迁移，当前数据位置未变动。";
+        UpdateStorageLocationUi();
+    }
+
+    private void OpenCurrentDataFolder()
+    {
+        var directory = _storageLocation?.CurrentDataDirectory ?? _overview?.DataDirectory;
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        try
+        {
+            if (!Directory.Exists(directory)) Directory.CreateDirectory(directory);
+            Process.Start(new ProcessStartInfo { FileName = directory, UseShellExecute = true });
+        }
+        catch (Exception error)
+        {
+            var presented = PryErrorPresenter.Describe(error);
+            _storageStatusText.Text = $"无法打开数据目录：{presented.Headline}";
+        }
+    }
+
     private void SetBusy(bool busy)
     {
         _busy = busy;
+        _migrateStorageButton.IsEnabled = !busy && _storageLocation?.CanSwitchMode == true;
+        _cancelMigrateButton.IsEnabled = !busy;
+        _deleteOldDataCheck.IsEnabled = !busy && _storageLocation?.CanSwitchMode == true;
+        _openDataFolderButton.IsEnabled = !busy && !string.IsNullOrWhiteSpace(_storageLocation?.CurrentDataDirectory ?? _overview?.DataDirectory);
         _createBackupButton.IsEnabled = !busy;
         _refreshButton.IsEnabled = !busy;
         _restoreButton.IsEnabled = !busy;

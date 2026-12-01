@@ -146,8 +146,7 @@ public sealed partial class CharacterInteractionProfileService(IConfiguration co
         return value;
     }
 
-    private string DataDirectory => Path.GetFullPath(configuration["Pry:DataDirectory"] ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PryCompanion"));
+    private string DataDirectory => RuntimeDescriptorService.ResolveDataDirectory(configuration);
     private static string ResolveResourceDirectory() => Path.Combine(AppContext.BaseDirectory, "Resources");
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")] private static partial Regex SafeId();
 }

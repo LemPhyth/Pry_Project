@@ -226,15 +226,17 @@
                 </StackPanel>
                 <CheckBox x:Name="DesktopPetEnabledBox" Content="启用桌面桌宠（同时可在主窗口顶部或系统托盘随时开关）"/>
                 <CheckBox x:Name="DesktopPetAlwaysOnTopBox" Content="桌宠窗口始终置顶"/>
+                <CheckBox x:Name="DesktopPetSoundEnabledBox" Content="启用桌宠交互音效（展开收起、打字轻叩、戳一戳与消息提示音）"/>
                 <StackPanel Spacing="6">
                   <TextBlock Text="当前桌宠外观" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
                   <ComboBox x:Name="DesktopPetProviderBox" HorizontalAlignment="Stretch"/>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Classes="primary" Content="+ 导入自定义图片桌宠" Click="ImportCustomPet_Click"/>
-                  <Button Content="打开自定义桌宠目录" Click="OpenCustomPetFolder_Click"/>
-                  <Button Content="刷新列表" Click="RefreshCustomPets_Click"/>
-                </StackPanel>
+                <WrapPanel Orientation="Horizontal">
+                  <Button Classes="primary" Content="+ 导入图片 / GIF 桌宠" Click="ImportCustomPet_Click" Margin="0,0,8,6"/>
+                  <Button Content="+ 导入逐帧 / 桌宠包文件夹" Click="ImportCustomPetFolder_Click" Margin="0,0,8,6"/>
+                  <Button Content="打开自定义桌宠目录" Click="OpenCustomPetFolder_Click" Margin="0,0,8,6"/>
+                  <Button Content="刷新列表" Click="RefreshCustomPets_Click" Margin="0,0,0,6"/>
+                </WrapPanel>
                 <StackPanel Spacing="6">
                   <TextBlock Text="对话框展开方向" FontSize="12.5" Foreground="{DynamicResource PryMutedBrush}"/>
                   <ComboBox x:Name="DesktopPetExpandDirectionBox" HorizontalAlignment="Stretch"/>
@@ -331,11 +333,12 @@
                           BorderBrush="{DynamicResource PryBorderBrush}" BorderThickness="1" ClipToBounds="True">
                     <Grid>
                       <TextBlock Text="你" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                      <Image x:Name="UserAvatarPreview" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="MediumQuality"/>
+                      <Image x:Name="UserAvatarPreview" IsVisible="False" Stretch="UniformToFill" RenderOptions.BitmapInterpolationMode="HighQuality"/>
                     </Grid>
                   </Border>
                   <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center" Orientation="Horizontal">
                     <Button Classes="primary" Content="选择头像" Click="ChooseUserAvatar_Click"/>
+                    <Button x:Name="RecropUserAvatarButton" Content="裁剪当前头像" Click="RecropUserAvatar_Click" IsEnabled="False"/>
                     <Button Content="移除头像" Click="ClearUserAvatar_Click"/>
                   </StackPanel>
                 </Grid>

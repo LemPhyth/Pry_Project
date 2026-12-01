@@ -235,18 +235,53 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
         };
     }
 
+    public string ResourceDirectory => ResolveResourceDirectory();
+
+    public async Task<CharacterDefinition> LoadBuiltInPresetCharacterAsync(CancellationToken token = default)
+    {
+        var resources = ResolveResourceDirectory();
+        var character = await JsonConfiguration.LoadAsync<CharacterDefinition>(Path.Combine(resources, "character.json"), token);
+        JsonConfiguration.Validate(character);
+        return ResolveCharacterAvatarPath(character, resources);
+    }
+
     private async Task<IReadOnlyList<CharacterDefinition>> LoadCharactersAsync(string resources, string data, CancellationToken token)
     {
-        var paths = new List<string> { Path.Combine(resources, "character.json") };
-        var legacy = Path.Combine(data, "character.json"); if (File.Exists(legacy)) paths.Add(legacy);
-        var directory = Path.Combine(data, "characters");
-        if (Directory.Exists(directory)) paths.AddRange(Directory.EnumerateFiles(directory, "*.json"));
+        var dismissed = _preferences.DismissedBuiltInCharacterIds.ToHashSet(StringComparer.Ordinal);
+        var builtInPath = Path.Combine(resources, "character.json");
+        var builtIn = await JsonConfiguration.LoadAsync<CharacterDefinition>(builtInPath, token);
+        JsonConfiguration.Validate(builtIn);
+        builtIn = ResolveCharacterAvatarPath(builtIn, resources);
+
         var result = new Dictionary<string, CharacterDefinition>(StringComparer.Ordinal);
-        foreach (var path in paths)
+        if (!dismissed.Contains(builtIn.Id)) result[builtIn.Id] = builtIn;
+
+        var userPaths = new List<string>();
+        var legacy = Path.Combine(data, "character.json");
+        if (File.Exists(legacy)) userPaths.Add(legacy);
+        var directory = Path.Combine(data, "characters");
+        if (Directory.Exists(directory)) userPaths.AddRange(Directory.EnumerateFiles(directory, "*.json"));
+        foreach (var path in userPaths)
         {
-            var character = await JsonConfiguration.LoadAsync<CharacterDefinition>(path, token); JsonConfiguration.Validate(character); result[character.Id] = character;
+            var character = await JsonConfiguration.LoadAsync<CharacterDefinition>(path, token);
+            JsonConfiguration.Validate(character);
+            result[character.Id] = ResolveCharacterAvatarPath(character, resources);
         }
+
+        // Safety net: never leave the application with zero characters even if data directory became empty.
+        if (result.Count == 0) result[builtIn.Id] = builtIn;
         return result.Values.ToArray();
+    }
+
+    private static CharacterDefinition ResolveCharacterAvatarPath(CharacterDefinition character, string resources)
+    {
+        if (string.IsNullOrWhiteSpace(character.AvatarPath) || Path.IsPathRooted(character.AvatarPath))
+            return character;
+        var root = Path.GetFullPath(resources);
+        var candidate = Path.GetFullPath(Path.Combine(root, character.AvatarPath));
+        if (!candidate.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            return character with { AvatarPath = null };
+        return File.Exists(candidate) ? character with { AvatarPath = candidate } : character;
     }
 
     private async Task LoadConfigurationAsync(CancellationToken token)
@@ -274,8 +309,7 @@ public sealed class BackendRuntime(IConfiguration configuration, ModelProcessReg
         _state = "ready";
     }
 
-    private string ResolveDataDirectory() => Path.GetFullPath(configuration["Pry:DataDirectory"] ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PryCompanion"));
+    private string ResolveDataDirectory() => RuntimeDescriptorService.ResolveDataDirectory(configuration);
 
     private async Task<ModelScanResult> ScanModelsCoreAsync(CancellationToken token)
     {

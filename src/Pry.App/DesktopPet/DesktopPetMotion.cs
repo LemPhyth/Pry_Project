@@ -123,6 +123,9 @@ public sealed class DesktopPetMotionController
     private double _dragVelocityX;
     private double _dragVelocityY;
     private double _toastRemainingSeconds;
+    private double _pokePulseRemaining;
+    private double _typingPulseRemaining;
+    private double _replyPulseRemaining;
     private double _twirlTargetDeg;
     private double _starSpinTargetDeg;
     private int _rapidBowClicks;
@@ -143,6 +146,10 @@ public sealed class DesktopPetMotionController
     public bool IsThinking { get; set; }
     public bool HasDraftToSend { get; set; }
     public long UnreadCount { get; set; }
+    public double ElapsedSeconds => _elapsed;
+    public bool IsPokeActive => _pokePulseRemaining > 0;
+    public bool IsTypingActive => _typingPulseRemaining > 0;
+    public bool IsReplyActive => _replyPulseRemaining > 0;
 
     /// <summary>-1 when input bar expands left (left star point clamps the bar); +1 when expanding right.</summary>
     public double InnerTipDirection => ExpandRight ? 1.0 : -1.0;
@@ -247,6 +254,7 @@ public sealed class DesktopPetMotionController
     /// </summary>
     public void TriggerTypingInput(int addedChars = 1)
     {
+        _typingPulseRemaining = Math.Max(_typingPulseRemaining, 0.45);
         var mag = Math.Clamp(addedChars, 1, 6);
         _typingPolarity = -_typingPolarity;
         _typingStrokeCounter++;
@@ -268,6 +276,7 @@ public sealed class DesktopPetMotionController
     /// </summary>
     public void TriggerTypingDelete(int removedChars = 1)
     {
+        _typingPulseRemaining = Math.Max(_typingPulseRemaining, 0.45);
         var mag = Math.Clamp(removedChars, 1, 10);
         _deleteTick++;
 
@@ -287,6 +296,7 @@ public sealed class DesktopPetMotionController
     /// </summary>
     public void TriggerBulkPaste(int pastedChars)
     {
+        _typingPulseRemaining = Math.Max(_typingPulseRemaining, 0.65);
         var boost = Math.Clamp(pastedChars / 16.0, 1.0, 2.0);
         _starTickAngle.Impulse((_typingPolarity == 1 ? 1.0 : -1.0) * (1080.0 * boost));
         _typingPolarity = -_typingPolarity;
@@ -314,6 +324,7 @@ public sealed class DesktopPetMotionController
     /// </summary>
     public bool TriggerBowPlayfulTap()
     {
+        _pokePulseRemaining = Math.Max(_pokePulseRemaining, 0.85);
         if (_elapsed - _lastBowClickTime < 1.1) _rapidBowClicks++;
         else _rapidBowClicks = 1;
         _lastBowClickTime = _elapsed;
@@ -344,6 +355,7 @@ public sealed class DesktopPetMotionController
 
     public void TriggerPokeBounce()
     {
+        _pokePulseRemaining = Math.Max(_pokePulseRemaining, 1.05);
         _squash.Impulse(7.8);
         _starSpinTargetDeg += 180.0;
         _starPop.Impulse(2.4);
@@ -356,6 +368,7 @@ public sealed class DesktopPetMotionController
 
     public void TriggerIncomingMessagePop(double toastSeconds = 5.5)
     {
+        _replyPulseRemaining = Math.Max(_replyPulseRemaining, 1.45);
         _squash.Impulse(-4.8);
         _leftEar.Impulse(-140);
         _rightEar.Impulse(140);
@@ -470,7 +483,7 @@ public sealed class DesktopPetMotionController
         var hoverTarget = IsHovered && Mode == DesktopPetMode.BowIdle && !IsDragging ? 1.0 : 0.0;
         _hover.Advance(dt, hoverTarget, stiffness: 210, damping: 24);
 
-        var armedTarget = Mode == DesktopPetMode.ChatOpen && HasDraftToSend && !IsThinking ? 1.0 : 0.0;
+        var armedTarget = Mode == DesktopPetMode.ChatOpen && HasDraftToSend ? 1.0 : 0.0;
         _sendArmed.Advance(dt, armedTarget, stiffness: 220, damping: 22);
 
         _squash.Advance(dt, 0.0, stiffness: 280, damping: 16);
@@ -497,6 +510,12 @@ public sealed class DesktopPetMotionController
 
         if (_toastRemainingSeconds > 0)
             _toastRemainingSeconds = Math.Max(0, _toastRemainingSeconds - dt);
+        if (_pokePulseRemaining > 0)
+            _pokePulseRemaining = Math.Max(0, _pokePulseRemaining - dt);
+        if (_typingPulseRemaining > 0)
+            _typingPulseRemaining = Math.Max(0, _typingPulseRemaining - dt);
+        if (_replyPulseRemaining > 0)
+            _replyPulseRemaining = Math.Max(0, _replyPulseRemaining - dt);
         var toastTarget = _toastRemainingSeconds > 0 && Mode == DesktopPetMode.BowIdle ? 1.0 : 0.0;
         _toastSlide.Advance(dt, toastTarget, stiffness: 180, damping: 22);
 

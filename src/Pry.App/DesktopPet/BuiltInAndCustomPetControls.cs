@@ -154,8 +154,9 @@ public sealed class StarCharmPetControl : Control, ICustomHitTest, IDesktopPetSt
 }
 
 /// <summary>
-/// User-customizable sprite desktop pet renderer: renders PNG/WebP/JPEG/GIF sprites loaded from a custom pet pack
-/// with full motion physics (breathing, drag tilt, rigid typing/delete/paste kick, sparkles, unread badge, send/stop).
+/// User-customizable sprite desktop pet renderer: supports static images, animated GIF/WebP,
+/// PNG/WebP frame sequences, auto-sorted frame folders, and sprite sheets across 8 interactive states
+/// (idle, hover, drag, poke, chat, typing, thinking, reply) with optional procedural motion and pixel-art scaling.
 /// </summary>
 public sealed class CustomSpritePetControl : Control, ICustomHitTest, IDesktopPetStageControl
 {
@@ -169,40 +170,40 @@ public sealed class CustomSpritePetControl : Control, ICustomHitTest, IDesktopPe
     private static readonly Pen ThinkingDashPen = new(StarYellowFlat, 3.0, new DashStyle([3.4, 5.4], 0), lineCap: PenLineCap.Round);
 
     private readonly DesktopPetMotionController _motion;
-    private readonly Bitmap? _idleBitmap;
-    private readonly Bitmap? _chatBitmap;
-    private readonly Bitmap? _thinkingBitmap;
-    private readonly Bitmap? _pokeBitmap;
-    private readonly bool _showSendArrow;
+    private readonly Dictionary<string, DesktopPetSpriteClip> _clips = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DesktopPetSpriteRenderOptions _options;
+    private string _activeState = "idle";
+    private double _clipStartElapsed;
 
     public CustomSpritePetControl(
         DesktopPetMotionController motion,
-        string idlePath,
-        string? chatPath,
-        string? thinkingPath,
-        string? pokePath,
-        bool showSendArrow)
+        string packDirectory,
+        IReadOnlyDictionary<string, DesktopPetAnimationSpec> animations,
+        DesktopPetSpriteRenderOptions options)
     {
         _motion = motion;
-        _idleBitmap = TryLoadBitmap(idlePath);
-        _chatBitmap = TryLoadBitmap(chatPath) ?? _idleBitmap;
-        _thinkingBitmap = TryLoadBitmap(thinkingPath) ?? _chatBitmap ?? _idleBitmap;
-        _pokeBitmap = TryLoadBitmap(pokePath) ?? _idleBitmap;
-        _showSendArrow = showSendArrow;
+        _options = options;
+        foreach (var (key, spec) in animations)
+        {
+            var loaded = DesktopPetSpriteLoader.LoadClip(packDirectory, spec);
+            if (loaded is not null) _clips[key] = loaded;
+        }
         Width = DesktopPetGeometry.BowStageWidth;
         Height = DesktopPetGeometry.BowStageHeight;
         ClipToBounds = false;
-        DetachedFromVisualTree += (_, _) => DisposeBitmaps();
+        DetachedFromVisualTree += (_, _) => DisposeClips();
     }
 
     public Control VisualControl => this;
+
+    public int? PreferredFrameIntervalMs => ResolveActiveClip(out _)?.Timeline.RecommendedIntervalMs;
 
     public bool HitTest(Point point) => HitTestLocal(point) != DesktopPetHitZone.None;
 
     public DesktopPetHitZone HitTestLocal(Point localPoint)
     {
-        var dx = localPoint.X - DesktopPetGeometry.BowStageStarLocalX;
-        var dy = localPoint.Y - DesktopPetGeometry.BowStageStarLocalY;
+        var dx = localPoint.X - (DesktopPetGeometry.BowStageStarLocalX + _options.OffsetX);
+        var dy = localPoint.Y - (DesktopPetGeometry.BowStageStarLocalY + _options.OffsetY);
         var distSq = dx * dx + dy * dy;
         if (distSq <= 42.0 * 42.0) return DesktopPetHitZone.Star;
         if (_motion.Mode == DesktopPetMode.BowIdle && distSq <= DesktopPetGeometry.BowHitRadius * DesktopPetGeometry.BowHitRadius)
@@ -213,17 +214,21 @@ public sealed class CustomSpritePetControl : Control, ICustomHitTest, IDesktopPe
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-        var cx = DesktopPetGeometry.BowStageStarLocalX;
-        var cy = DesktopPetGeometry.BowStageStarLocalY;
-        var breatheY = _motion.BreathingOffsetY;
-        var px = cx + _motion.StarRecoilOffsetX * _motion.MorphProgress;
+        var cx = DesktopPetGeometry.BowStageStarLocalX + _options.OffsetX;
+        var cy = DesktopPetGeometry.BowStageStarLocalY + _options.OffsetY;
+        var breatheY = _options.EnableProceduralMotion ? _motion.BreathingOffsetY : 0.0;
+        var recoilX = _options.EnableProceduralMotion ? _motion.StarRecoilOffsetX * _motion.MorphProgress : 0.0;
+        var px = cx + recoilX;
         var py = cy + breatheY;
 
-        var bitmap = _motion.IsThinking
-            ? _thinkingBitmap
-            : _motion.Mode == DesktopPetMode.ChatOpen
-                ? _chatBitmap
-                : Math.Abs(_motion.SquashX - 1.0) > 0.05 ? _pokeBitmap : _idleBitmap;
+        var clip = ResolveActiveClip(out var stateKey);
+        if (!string.Equals(stateKey, _activeState, StringComparison.OrdinalIgnoreCase))
+        {
+            _activeState = stateKey;
+            _clipStartElapsed = _motion.ElapsedSeconds;
+        }
+        var clipElapsed = Math.Max(0.0, _motion.ElapsedSeconds - _clipStartElapsed);
+        var bitmap = clip?.GetFrame(clipElapsed);
 
         if (_motion.IsThinking)
         {
@@ -233,31 +238,39 @@ public sealed class CustomSpritePetControl : Control, ICustomHitTest, IDesktopPe
 
         if (bitmap is not null)
         {
-            var angle = _motion.TiltDeg * 0.45 + _motion.RigidStarWobbleDeg * _motion.MorphProgress;
-            var hover = 1.0 + _motion.HoverProgress * 0.06;
-            var pop = 1.0 + Math.Max(0, _motion.PasteSurgeAmount) * 0.10;
-            var sx = hover * pop * (_motion.Mode == DesktopPetMode.BowIdle ? _motion.SquashX : 1.0);
-            var sy = hover * pop * (_motion.Mode == DesktopPetMode.BowIdle ? _motion.SquashY : 1.0);
+            double angle = 0.0, sx = 1.0, sy = 1.0;
+            if (_options.EnableProceduralMotion)
+            {
+                angle = _motion.TiltDeg * 0.45 + _motion.RigidStarWobbleDeg * _motion.MorphProgress;
+                var hover = 1.0 + _motion.HoverProgress * 0.06;
+                var pop = 1.0 + Math.Max(0, _motion.PasteSurgeAmount) * 0.10;
+                sx = hover * pop * (_motion.Mode == DesktopPetMode.BowIdle ? _motion.SquashX : 1.0);
+                sy = hover * pop * (_motion.Mode == DesktopPetMode.BowIdle ? _motion.SquashY : 1.0);
+            }
+            if (_options.FlipOnExpandRight && _motion.ExpandRight)
+                sx = -sx;
 
-            var maxDim = 114.0;
+            var maxDim = _options.RenderSize;
             var aspect = bitmap.PixelSize.Width / Math.Max(1.0, bitmap.PixelSize.Height);
             var drawW = aspect >= 1.0 ? maxDim : maxDim * aspect;
             var drawH = aspect >= 1.0 ? maxDim / aspect : maxDim;
             var dest = new Rect(-drawW / 2.0, -drawH / 2.0, drawW, drawH);
 
+            var renderOptions = new RenderOptions
+            {
+                BitmapInterpolationMode = _options.PixelArt
+                    ? BitmapInterpolationMode.None
+                    : BitmapInterpolationMode.HighQuality
+            };
+            using (context.PushRenderOptions(renderOptions))
             using (context.PushTransform(CreatePivot(px, py, angle, sx, sy)))
                 context.DrawImage(bitmap, dest);
         }
 
-        if (_motion.MorphProgress > 0.65 && _showSendArrow)
+        if (_motion.MorphProgress > 0.65 && _options.ShowSendArrow)
         {
             var badgeCenter = new Point(px, py + 34);
-            if (_motion.IsThinking)
-            {
-                context.DrawEllipse(DangerStopFlat, OutlinePen, badgeCenter, 13, 13);
-                context.DrawRectangle(Brushes.White, null, new Rect(badgeCenter.X - 4.5, badgeCenter.Y - 4.5, 9, 9), 2, 2);
-            }
-            else if (_motion.SendArmedProgress > 0.08)
+            if (_motion.SendArmedProgress > 0.08)
             {
                 using (context.PushOpacity(_motion.SendArmedProgress))
                 {
@@ -266,6 +279,11 @@ public sealed class CustomSpritePetControl : Control, ICustomHitTest, IDesktopPe
                         new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.Bold), 13, OutlineBrush);
                     context.DrawText(arrow, new Point(badgeCenter.X - arrow.Width / 2.0, badgeCenter.Y - arrow.Height / 2.0 - 0.5));
                 }
+            }
+            else if (_motion.IsThinking)
+            {
+                context.DrawEllipse(DangerStopFlat, OutlinePen, badgeCenter, 13, 13);
+                context.DrawRectangle(Brushes.White, null, new Rect(badgeCenter.X - 4.5, badgeCenter.Y - 4.5, 9, 9), 2, 2);
             }
         }
 
@@ -280,28 +298,37 @@ public sealed class CustomSpritePetControl : Control, ICustomHitTest, IDesktopPe
         }
     }
 
+    private DesktopPetSpriteClip? ResolveActiveClip(out string resolvedKey)
+    {
+        if (_motion.IsDragging && TryClip("drag", out var dragClip)) { resolvedKey = "drag"; return dragClip; }
+        if (_motion.IsThinking)
+        {
+            if (TryClip("thinking", out var thinkClip)) { resolvedKey = "thinking"; return thinkClip; }
+            if (TryClip("chat", out var thinkChatClip)) { resolvedKey = "chat"; return thinkChatClip; }
+        }
+        if (_motion.IsPokeActive && TryClip("poke", out var pokeClip)) { resolvedKey = "poke"; return pokeClip; }
+        if (_motion.IsReplyActive && TryClip("reply", out var replyClip)) { resolvedKey = "reply"; return replyClip; }
+        if (_motion.Mode == DesktopPetMode.ChatOpen)
+        {
+            if (_motion.IsTypingActive && TryClip("typing", out var typingClip)) { resolvedKey = "typing"; return typingClip; }
+            if (TryClip("chat", out var chatClip)) { resolvedKey = "chat"; return chatClip; }
+        }
+        if (_motion.IsHovered && TryClip("hover", out var hoverClip)) { resolvedKey = "hover"; return hoverClip; }
+
+        resolvedKey = "idle";
+        return _clips.TryGetValue("idle", out var idleClip) ? idleClip : _clips.Values.FirstOrDefault();
+    }
+
+    private bool TryClip(string key, out DesktopPetSpriteClip clip) =>
+        _clips.TryGetValue(key, out clip!);
+
     private static Matrix CreatePivot(double tx, double ty, double angleDeg, double sx, double sy) =>
         Matrix.CreateScale(sx, sy) * Matrix.CreateRotation(angleDeg * Math.PI / 180.0) * Matrix.CreateTranslation(tx, ty);
 
-    private static Bitmap? TryLoadBitmap(string? path)
+    private void DisposeClips()
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
-        try
-        {
-            using var stream = File.OpenRead(path);
-            return new Bitmap(stream);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private void DisposeBitmaps()
-    {
-        var unique = new HashSet<Bitmap>();
-        foreach (var b in new[] { _idleBitmap, _chatBitmap, _thinkingBitmap, _pokeBitmap })
-            if (b is not null && unique.Add(b))
-                try { b.Dispose(); } catch { }
+        foreach (var clip in _clips.Values)
+            clip.Dispose();
+        _clips.Clear();
     }
 }

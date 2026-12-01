@@ -1,187 +1,114 @@
-# Pry 本地虚拟陪伴助手
+# Pry（普莱）
 
-Pry 是一个 Windows 优先、本地优先的虚拟陪伴应用。当前 `v0.1.0` 候选版以统一 `PryMessengerWindow` 桌面界面与 **Narrator v2** 持续叙事引擎为核心，提供 SQLite 对话与长期记忆、可编辑角色卡、多气泡自然切分、原生多模态看图 / 视觉桥接 / 文档附件（TXT/CSV/DOCX）/ 表情包、本地 DPAPI 加密 API 密钥管理、在线一致性备份与隔离目录恢复、OpenAI-compatible 流式模型以及本地/在线语音识别。
+> 本地优先的 Windows 桌面 AI 陪伴应用与互动桌宠。
 
-Pry 的长期方向不是传统的一问一答 AI 聊天工具，而是以角色为核心的虚拟陪伴空间。角色拥有可编辑的头像互动与戳一戳回应、显式续聊与受控主动联系、持续处境与认知演化。详细需求见 [角色驱动陪伴能力](docs/role-driven-companion.md)。
+**普莱（Pry）** 最初只是一个跑在 Koishi 上的 QQ 小 Bot——魔界成绩优异的傲娇冒失笨蛋猫娘公主，爱打游戏，也有普通小女生的小习惯。为了回应喜欢她的人，Pry 被做成了一个独立开源、数据留在自己电脑上的桌面小世界：你可以直接和她聊天、在桌面上养一只会变形的蝴蝶结桌宠，也可以自由新建自己的角色卡、导入自定义桌宠和表情包。
 
-## 当前状态
+- **当前版本**：`v0.1.0`（Windows 10 / 11 x64）
+- **技术栈**：`.NET 10` · `Avalonia` · `SQLite` · `OpenAI-compatible API / llama.cpp`
+- **开源许可**：代码 `AGPL-3.0-only` ｜ 原创角色与美术独立保留版权（非商业二创友好）
 
-- **v0.1.0（`release/v4-closure`）**：
-  - 默认且唯一回复引擎为 **Narrator v2**（HDS 启发的持续叙事与结构化提案）；旧回复链与旧 `MainWindow` 已按 `HDS-010` 从生产程序集中完整退役，历史可构建快照保留在分支 `archive/legacy-chain-last-buildable`（`d82cd2d`）。
-  - 全新 QQ 风格陪伴桌面主界面（支持一键热切回经典双栏沉浸卡片老版 UI）、解耦式原生矢量桌宠与用户自定义图片桌宠包，以及跨窗口实时消息同步。
-  - 业务数据、模型生命周期、本机 DPAPI 凭据、在线备份/恢复和服务端策略由内嵌 `Pry.Api` 负责；桌面端通过 `Pry.Client` 使用 HTTP/JSON/SSE，不直接读写 SQLite 或管理模型进程。
-  - **本地 1.7B 小模型专项适配**与**正式安装器/代码签名**留待 `v0.1.0` 之后的独立更新；本地模型配置与运行时支持保留，推荐使用 OpenAI-compatible 远端 API（如 DeepSeek 等）或更高参数本地多模态模型。
+---
 
-当前计划、验证边界与架构说明见 [项目计划](docs/plans/PROJECT_PLAN.md)、[v4 架构计划](docs/plans/Pry_HDS_Rewrite_Architecture_Plan_v4.md) 与 [旧主链退役登记](docs/legacy-chain-deprecation.md)。开发者另读 [开发文档索引](docs/README.md) 与 [工程踩坑记录](docs/engineering-pitfalls.md)。
+## 核心功能
 
-## 从源码构建
+- **更像“相处”而不是问答机**
+  - 自然多气泡回复、角色当前近况（场景 / 心情 / 动机）与持续叙事。
+  - 长期记忆自动沉淀，支持随时查看、修改、确认保留或彻底遗忘。
+  - 支持消息气泡头像双击「戳一戳」、可自定义互动动作表、显式续聊与主动话题设置。
+- **极简矢量桌宠 & 自定义逐帧桌宠包**
+  - 默认内置 **普莱 · 猫耳蝴蝶结** 与 **极简星芒挂饰**：点击金色四角星收拢蝶翼、划出黑色输入条直接聊天，浮空展示最近气泡，支持拖入文件、快捷发表情、左/右展开，搭配程序化合成的轻柔晶莹交互音效（右键或设置页可一键静音）。
+  - 桌宠与主窗口实时同步，支持在设置里 **一键导入单图 / 动态 GIF / PNG 逐帧序列 / Sprite Sheet 精灵图桌宠包**（支持像素锐利缩放、关闭程序晃动与 8 种交互状态切换），制作细节见 [桌宠制作与适配规范](docs/desktop-pet-authoring-guide.md)。
+- **双布局桌面界面 & 表情库**
+  - 默认提供现代三栏陪伴界面，也可在「设置 → 外观与主题」里一键热切回 **经典双栏沉浸卡片（老版 UI）**。
+  - 支持自定义聊天壁纸（离线预模糊，流畅不掉帧）、明暗主题与强调色、缩略图网格表情管理。
+  - **重要声明——表情绝不向模型发送图片**：发送表情时**程序不会将表情图片文件或像素发给任何大语言模型或视觉模型**（即使开启了原生多模态视觉模型也是如此），而是只把表情名称与文字语义标签（如 `[表情：低电量（疲惫、没精神、电量不足、累瘫）]`）传给对话模型。这既大幅节省视觉 Token 消耗，也严格遵守 EmoteLab 等工具关于输出内容不进入生成式 AI 图像通道的条款（见 [EmoteLab EULA](https://emotelab.app/eula) 第 5.8 条）。
+  - **开放式内置表情栏位**：支持安装独立表情包、在界面导入到内置或直接放入目录自动发现，完整做法见 [添加与制作内置表情规范](docs/built-in-stickers-guide.md)。
+- **外接 API 与本地模型都支持**
+  - 原生兼容 DeepSeek 等 OpenAI-compatible 在线接口，API Key 使用 Windows DPAPI 本机加密存储。
+  - 支持本地 `llama.cpp` 推理、原生多模态看图 / 独立视觉模型、TXT/CSV/DOCX 文档附件与语音转文字。
+  - 内置在线一致性备份、隔离目录恢复，以及 **一键便携模式数据迁移**（默认存用户目录，可随时迁入软件目录 `PryData` 实现随软件删除不留垃圾）。
 
-### 开发环境
+---
 
-- Windows 10/11 x64。当前为 Windows 优先开发，Linux/Android 只保留架构扩展空间。
-- [Git](https://git-scm.com/download/win)。
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。源码构建需要 SDK，只运行 `minimal` Release 则只需 ASP.NET Core Runtime。
-- PowerShell 7 建议用于运行仓库脚本。
+## 快速开始（普通用户）
 
-克隆仓库并还原依赖：
+### 1. 下载发行包
+
+前往 [Releases](https://github.com/LemPhyth/Pry_Project/releases) 按需下载 Windows x64 免安装 ZIP（均不含大型模型权重，也不含聊天记录）：
+
+| 版本 | 说明 | 适合谁 |
+|---|---|---|
+| `Pry-v0.1.0-win-x64-lite.zip` | 自包含运行库 + 54 个默认普莱表情 + Q 版猫娘范例桌宠 | **推荐**：免装 .NET，内置 CUDA `llama.cpp`、默认表情与逐帧动图范例桌宠，解压直接双击运行 |
+| `Pry-v0.1.0-win-x64-minimal-with-stickers.zip` | 极简框架 + 54 个默认普莱表情 + Q 版猫娘范例桌宠 | 已有 [.NET 10 ASP.NET Core Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) 且用在线 API，想开箱带普莱表情与动图范例桌宠 |
+| `Pry-v0.1.0-win-x64-minimal.zip` | 纯净极简框架（仅含矢量桌宠，不含表情、范例动图与运行库） | 想把 Pry 当干净框架使用、体积最小、全部角色与素材自备的用户 |
+| `Pry-v0.1.0-stickers-pry.zip` | 独立默认普莱表情扩展包（54 个，约 12 MB） | 先下了 `minimal` 干净包、后续想补装默认表情时，解压覆盖到软件目录即可 |
+
+### 2. 启动并配置模型
+
+1. 解压 ZIP，双击 **`Pry.App.exe`** 启动。
+2. 点左下角齿轮进入 **设置 → 模型与外接 API**，填入你的 DeepSeek 或其他 OpenAI-compatible 服务商的 API Key 并保存（推荐，开箱即用）。
+3. 如果想跑本地模型，在解压目录打开 PowerShell 运行：
+   ```powershell
+   # 安装 CPU 版 llama.cpp 与入门模型（加 -RuntimeOnly 可只装运行库）
+   .\scripts\install-local-runtime.ps1
+   ```
+4. 点输入框旁的星星按钮或系统托盘菜单，即可召唤桌宠；点击窗口右上角 `×` 会最小化到系统托盘，右键托盘选择 **「退出…」** 才会完全退出。
+
+> **数据保存在哪？（支持一键绿色便携）**
+> 默认保存在 `%LOCALAPPDATA%\PryCompanion`（升级软件替换程序目录不丢数据）。如果你有数据洁癖、希望整套软件随文件夹一起删除不留残留，可在 **设置 → 数据备份与恢复** 中一键迁移到软件目录下的 `PryData`（写入 `portable.mode` 并自动清理原目录），之后也可随时迁回。
+
+> **自定义内置表情 & 制作桌宠**：想给极简包添加自己的内置表情，请看 [添加与制作内置表情规范](docs/built-in-stickers-guide.md)；想用 PNG 逐帧动画、动态 GIF 或精灵图制作自定义桌宠，请看 [桌宠制作与适配规范](docs/desktop-pet-authoring-guide.md)。
+
+---
+
+## 当前已知边界（`v0.1.0`）
+
+- **推荐使用在线 API 或较高参数本地模型**：本地 `1.7B` 小模型的结构化输出稳定性适配留待 `v0.1.0` 之后的补丁。
+- **免安装绿色版**：暂未提供 Windows 安装器与代码签名，首次运行如遇 SmartScreen 提示属正常现象。
+- **角色正式立绘与长程调教持续演进中**：欢迎大家自由创作角色卡、表情包与自定义桌宠。
+
+---
+
+## 从源码构建（开发者）
+
+**环境要求**：Windows 10/11 x64、Git、[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。
 
 ```powershell
 git clone https://github.com/LemPhyth/Pry_Project.git
 Set-Location Pry_Project
-dotnet restore Pry.slnx
+
+# 构建与全量测试（不依赖本地模型）
 dotnet build Pry.slnx -c Release
 dotnet test Pry.slnx -c Release --no-build
-```
 
-所有自动化测试位于 `tests/`，分别覆盖 Core、API、HTTP/SSE 客户端和桌面 UI 逻辑。模型、运行库、数据库和用户素材不会进入 Git。
-
-普通构建和 CI 不依赖模型权重。若本机已经安装 SenseVoice，并希望额外验证真实离线识别链路，可显式指定模型目录后运行对应集成测试：
-
-```powershell
-$env:PRY_TEST_SENSEVOICE_MODEL_DIR = (Resolve-Path 'models/sensevoice-small-int8').Path
-dotnet test tests/Pry.Core.Tests/Pry.Core.Tests.csproj -c Release --filter Configured_sense_voice_model_can_run_offline
-Remove-Item Env:PRY_TEST_SENSEVOICE_MODEL_DIR
-```
-
-### 启动桌面应用
-
-```powershell
-dotnet run --project src/Pry.App/Pry.App.csproj
-```
-
-`Pry.App` 是普通使用时唯一需要启动的程序。它会在当前桌面进程中自动启动一个仅监听随机回环端口的内嵌后端，再由 `Pry.Client` 连接；不需要另外启动 `Pry.Api`。
-
-默认会读写 `%LOCALAPPDATA%\PryCompanion`。源码调试时如果不想使用日常聊天数据，可以先覆盖后端数据目录：
-
-```powershell
+# 使用隔离目录启动调试（不会碰到日常聊天数据）
 $env:Pry__DataDirectory = Join-Path $PWD 'data/dev'
 dotnet run --project src/Pry.App/Pry.App.csproj
 ```
 
-`data/` 已被 Git 忽略。该设置至少会隔离 SQLite、偏好、角色和后端托管媒体；调试结束后可以移除当前 PowerShell 会话中的环境变量：
+**项目结构**：
 
-```powershell
-Remove-Item Env:Pry__DataDirectory
-```
-
-### 安装本地推理环境
-
-仓库不包含 llama.cpp 和模型权重。需要已验证的 CPU 入门组合时运行：
-
-```powershell
-# llama.cpp CPU 运行时 + Qwen3-1.7B Q4_K_M
-.\scripts\install-local-runtime.ps1
-
-# Hugging Face 主站连接困难时
-.\scripts\install-local-runtime.ps1 -UseMirror
-
-# 仅安装 llama.cpp，自行提供模型
-.\scripts\install-local-runtime.ps1 -RuntimeOnly
-```
-
-脚本会将运行库放入 `runtime/`、模型放入 `models/`，并核对 SHA-256。自备 llama.cpp/CUDA 或模型时，请按 `src/Pry.Resources/appsettings.json` 中的相对路径放置，或在应用设置中新建自定义模型。
-
-### 项目结构
-
-| 目录 | 职责 |
+| 目录 | 说明 |
 |---|---|
-| `src/Pry.App` | Avalonia 桌面窗口、本机交互与 UI 投影 |
-| `src/Pry.Api` | 本地 HTTP/SSE 后端、配置与应用服务 |
-| `src/Pry.Client` | 桌面端共用的 HTTP/SSE 客户端 |
-| `src/Pry.Contracts` | 前后端传输约定 |
-| `src/Pry.Core` | 对话、记忆、SQLite 和推理基础能力 |
-| `src/Pry.Resources` | 内置角色、模型、贴纸等运行配置源 |
-| `tests` | xUnit 自动化测试 |
-| `scripts` | 仓库校验、环境安装和 Release 打包 |
+| `src/Pry.App` | Avalonia 桌面端 UI 与解耦式桌面桌宠（`DesktopPet/`） |
+| `src/Pry.Api` | 内嵌/独立本机 HTTP + SSE 后端服务（数据、记忆、模型与备份权威） |
+| `src/Pry.Client` | 类型安全的 HTTP / SSE 客户端 |
+| `src/Pry.Contracts` | 跨边界 DTO 与协议契约 |
+| `src/Pry.Core` | 持续叙事引擎、SQLite 存储、记忆系统与推理适配 |
+| `src/Pry.Resources` | 默认角色、模型与内置表情配置 |
+| `tests/` | Core / Api / Client / App 四套 xUnit 自动化测试 |
+| `docs/` | 架构文档、API 契约与上游开源项目研究记录（入口见 [docs/README.md](docs/README.md)） |
 
-所有前后端开发从 [文档索引](docs/README.md) 开始；详细边界见 [项目架构](docs/architecture.md)，HTTP 约定见 [API v1](docs/api-v1.md)。
+本地打 Release ZIP 包：`.\scripts\package-release.ps1 -Version 0.1.0`（输出到 `artifacts/releases/v0.1.0/`）。
 
-## 选择 Release 发行包
+---
 
-`v0.1.0` 提供两种 Windows x64 ZIP，都不包含模型权重，也不包含聊天记录、用户素材、密钥或日志。
+## 致谢与开源协议
 
-| 发行包 | 包含内容 | 使用前需要 | 适合用户 |
-|---|---|---|---|
-| `Pry-v0.1.0-win-x64-lite.zip` | Pry、.NET/ASP.NET Core 运行时、CUDA llama.cpp 本地推理运行库 | 解压后直接启动；本地推理需另配模型 | 希望少安装环境、接受较大下载的用户 |
-| `Pry-v0.1.0-win-x64-minimal.zip` | Pry 程序与必要应用依赖 | [.NET 10 ASP.NET Core Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)；本地推理再安装 llama.cpp 和模型 | 已有运行环境、使用在线兼容 API，或希望自行管理依赖的用户 |
+- **代码许可（AGPL-3.0-only）**：本仓库的程序源代码与普通技术文档采用 [GNU Affero General Public License v3.0（仅版本 3）](LICENSE)（详见 [NOTICE](NOTICE)）。持续叙事运行时架构深受 [HDS-Interlude](https://github.com/ISEKAI-MomoiCore/HDS-Interlude)（AGPL-3.0）启发并与作者沟通沿用同协议，特此致谢；全部第三方组件声明见 [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md)。
+- **原创角色与美术资产（独立许可，不受 AGPL 传染）**：普莱及本项目随附的原创角色设计、立绘、头像、桌宠图形与动画、Logo 等美术资产版权归 **LemPhyth** 所有（All Rights Reserved），**不适用 AGPL-3.0**。
+  - 日常非商业同人与二创可近似按 **CC BY-NC 4.0（署名、非商业）** 的习惯自由创作，完整边界见 [原创素材许可](ASSETS_LICENSE.md) 与 [非商业二次创作指南](FAN_CONTENT_POLICY.md)。
+- **默认内置表情素材署名（EmoteLab）**：随默认表情包提供的普莱表情（`src/Pry.Resources/Stickers/` 及 `Pry-v0.1.0-stickers-pry.zip`）使用 **EmoteLab** 及其内置资源制作，属于第三方工具输出内容，并非作者独立原创美术，不适用 AGPL-3.0 与上述二创授权；使用受 [EmoteLab 最终用户许可协议（EULA）](https://emotelab.app/eula) 约束，禁止拆包提取作为独立素材再分发，严禁用于生成式 AI 模型训练、微调或开发。**Pry 发送表情时只传纯文本标签、绝不将表情图片发给任何模型**（详见 [STICKERS_NOTICE.md](src/Pry.Resources/Stickers/STICKERS_NOTICE.md) 与 [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md)）。
 
-两种包解压后都从 `Pry.App.exe` 启动。`minimal` 启动时如提示缺少 `Microsoft.NETCore.App` 或 `Microsoft.AspNetCore.App` 10.x，请安装上表链接中 Windows x64 的 ASP.NET Core Runtime；不需要安装整套 .NET SDK。
-
-使用本地模型时，在解压目录打开 PowerShell：
-
-```powershell
-# 安装已验证的 CPU llama.cpp 运行时和 Qwen3-1.7B 入门模型
-.\scripts\install-local-runtime.ps1
-
-# 只安装 llama.cpp，模型由用户自行配置
-.\scripts\install-local-runtime.ps1 -RuntimeOnly
-```
-
-使用 OpenAI-compatible 在线服务时，可以跳过 llama.cpp 和本地模型安装，直接在应用设置中添加兼容服务。
-
-当前两种包都是“免安装 ZIP”，不是安装器。程序文件可随解压目录删除，用户数据仍统一保存在 `%LOCALAPPDATA%\PryCompanion`，以便更新版本时继承聊天记录。便携数据模式计划在后续版本设计。
-
-### Release 中为什么有很多 DLL
-
-.NET/Avalonia 应用在发布时会把功能按程序集和原生库拆分，因此解压后看到很多 DLL 是正常的，不代表每个文件都是一个独立软件。
-
-- `Pry.*.dll` 是 Pry 的前端、后端、客户端和核心代码。
-- `Avalonia.*`、`SkiaSharp`、`HarfBuzzSharp` 等负责桌面 UI、文字和图形渲染。
-- `Microsoft.Data.Sqlite`、`e_sqlite3` 负责本地数据。
-- `onnxruntime`、`sherpa-onnx` 负责本地语音识别。
-- `System.*`、`coreclr`、`hostfxr` 等为 `lite` 自包含版携带的 .NET 运行时。
-- `runtime/` 中的 `llama`、`ggml`、`cublas`、`cudart` 等用于本地 CPU/GPU 推理，是自包含版体积的主要来源。
-
-不要逐个删除看似用不到的 DLL；部分功能只在打开设置、语音识别或启动模型时动态加载，缺失后可能到那时才报错。需要小体积时应直接选择 `minimal` 包。
-
-### 在本机生成 Release ZIP
-
-```powershell
-# 先执行 Release 构建、完整测试和仓库检查，再生成 lite + minimal
-.\scripts\package-release.ps1 -Version 0.1.0
-```
-
-输出位于 `artifacts/releases/v0.1.0/`。默认不生成完整模型包；模型权重体积很大，而且需要单独审核许可与分发渠道。
-
-独立后端用于 API 调试或其他客户端接入，本身没有桌面窗口：
-
-```powershell
-dotnet run --project src/Pry.Api/Pry.Api.csproj
-```
-
-独立后端默认仅监听 `http://127.0.0.1:5078`，复用原有 `%LOCALAPPDATA%/PryCompanion/memory.db`。不要在桌面程序运行时再启动独立后端并同时操作同一数据目录。接口约定见 [API v1](docs/api-v1.md)，拆分边界与迁移顺序见 [项目架构](docs/architecture.md)。
-
-跨边界 DTO 位于 `Pry.Contracts`，桌面端和未来桌宠共用的 HTTP/SSE 客户端位于 `Pry.Client`。当前桌面业务读写已经统一通过 API；不得重新引入客户端直写 SQLite 或配置文件的路径。
-
-应用数据保存在 `%LOCALAPPDATA%/PryCompanion/memory.db`。角色定义和模型配置位于输出目录的 `Resources` 中；正式角色内容尚需作者填写。
-
-## 模型配置与安全
-
-将 `llama-server.exe`、GGUF 模型和匹配的 `mmproj` 放入配置指定位置；应用会自动启动当前文字模型的本地服务并等待模型就绪。仓库和默认 Release 不会携带或自动下载大型模型。在线服务可通过兼容 `/v1/chat/completions` 的配置接入；API Key 从环境变量 `PRY_API_KEY_<模型ID>` 读取，不写入 JSON。
-
-当前入门安装脚本使用以下已校验组合：
-
-- llama.cpp `b10516` Windows x64 CPU
-- `Qwen3-1.7B-Q4_K_M.gguf`
-- OpenAI-compatible 流式接口
-
-应用会为本地服务生成一次性随机 API Key，并只监听 `127.0.0.1`，避免其他网页直接调用本机模型。本地模型会按显卡能力和真实启动情况自动选择或降低上下文档位；不建议只为追求标称上限而强行设置超出本机能力的参数。
-
-## 当前边界
-
-- 已实现：QQ 风格现代三栏与经典双栏双布局桌面界面、解耦式原生桌面桌宠与自定义桌宠包、流式聊天、消息分支与撤销、附件、角色卡、长期记忆、表情包、主题、快捷键和用户资料。
-- 已实现：本地/在线文字模型、独立视觉模型或原生多模态模型、本地/在线语音识别、模型进程复用与故障恢复、在线备份与隔离目录恢复。
-- 当前部署仍是 `Pry.App` 单进程内嵌 `Pry.Api`；普通用户只启动 `Pry.App.exe`。退出桌面程序会同时关闭内嵌后端及其拥有的模型进程。
-- API 只支持本机回环单用户模式。任何局域网或公网访问都必须先增加认证、授权、TLS、限流和来源策略。
-- 开发者可在本机安装模型、SenseVoice/sherpa-onnx 和 CPU/CUDA llama.cpp；这些大型本机文件不进入 Git。
-- 尚未完成：正式安装器与代码签名、本地 1.7B 小模型专项稳定适配、超长对话全量虚拟化及最终正式角色美术立绘替换。
-
-## 许可与素材权利
-
-Pry 的程序源代码及普通项目文档使用 [GNU Affero General Public License 3.0（仅版本 3）](LICENSE)（2026-10-20 由 GPL-3.0-only 变更；此前 2026-09-21 由 Apache-2.0 变更而来，已按旧许可分发的副本不受追溯撤回）。你可以自由运行、研究、修改并再分发这些代码，但任何再分发都必须继续以同一许可提供完整对应源码，并保留版权与许可声明；如果修改后的程序让使用者通过网络与之交互，第 13 条要求同时向这些使用者提供对应源码。
-
-AGPL-3.0 **不适用于** Pry 的原创角色设计、立绘、头像、表情、桌宠动画、Logo、音频及其他美术素材。原创素材版权归作者所有（保留所有权利）；日常非商业二创可近似按 **CC BY-NC 4.0（署名、非商业）** 的习惯按 [原创素材许可](ASSETS_LICENSE.md) 和 [非商业二次创作指南](FAN_CONTENT_POLICY.md) 自由使用，但该许可为作者自定义许可（并非标准 CC 协议），不得未经许可用于商业盈利、打包再分发原始素材、训练/微调 AI 模型、冒充官方或触及内容底线。
-
-模型、运行库、字体和第三方素材适用各自许可证，详情参见 [第三方声明](licenses/THIRD-PARTY-NOTICES.md)。若本项目复用了上游项目的代码实现，其来源、原始许可与对应副本会一并登记在该文件的照搬来源表中。
-
-版本变更见 [CHANGELOG](CHANGELOG.md)。
+完整版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。

@@ -61,6 +61,8 @@ public sealed class MessengerEventStreamController(
         switch (item.Type)
         {
             case "message.created":
+            case "conversation.changed":
+            case "stream.resumed":
                 await surface.RefreshHistoryAsync(roomId, revision);
                 await surface.RefreshRoomsAsync();
                 break;

@@ -107,13 +107,23 @@ public sealed class UiBitmapCache
 {
     private readonly PryBackendClient _api;
     private readonly BoundedAsyncCache<Bitmap> _cache;
+    private readonly BoundedAsyncCache<DecodedImageAsset> _mediaCache;
     private readonly BoundedAsyncCache<Bitmap> _blurredCache;
 
     public UiBitmapCache(PryBackendClient api, int capacity = 128)
     {
         _api = api;
+        _mediaCache = new BoundedAsyncCache<DecodedImageAsset>(async (url, token) =>
+        {
+            var downloaded = await api.DownloadAsync(url, token).ConfigureAwait(false);
+            if (downloaded.Bytes.Length == 0) return null;
+            return await Task.Run(() => DecodedImageAsset.Decode(downloaded.Bytes), token).ConfigureAwait(false);
+        }, Math.Min(capacity, 96));
+
         _cache = new BoundedAsyncCache<Bitmap>(async (url, token) =>
         {
+            if (_mediaCache.TryGet(url, out var existingMedia) && existingMedia is not null)
+                return existingMedia.StaticFrame;
             var downloaded = await api.DownloadAsync(url, token).ConfigureAwait(false);
             if (downloaded.Bytes.Length == 0) return null;
             using var stream = new MemoryStream(downloaded.Bytes, writable: false);
@@ -132,8 +142,20 @@ public sealed class UiBitmapCache
         }, capacity: 16);
     }
 
-    public bool TryGet(string? relativeUrl, out Bitmap? bitmap) => _cache.TryGet(relativeUrl, out bitmap);
+    public bool TryGet(string? relativeUrl, out Bitmap? bitmap)
+    {
+        if (_mediaCache.TryGet(relativeUrl, out var media) && media is not null)
+        {
+            bitmap = media.StaticFrame;
+            return true;
+        }
+        return _cache.TryGet(relativeUrl, out bitmap);
+    }
+
     public Task<Bitmap?> GetAsync(string? relativeUrl, CancellationToken token = default) => _cache.GetAsync(relativeUrl, token);
+
+    public bool TryGetMedia(string? relativeUrl, out DecodedImageAsset? media) => _mediaCache.TryGet(relativeUrl, out media);
+    public Task<DecodedImageAsset?> GetMediaAsync(string? relativeUrl, CancellationToken token = default) => _mediaCache.GetAsync(relativeUrl, token);
 
     /// <summary>
     /// Pre-downscales and pre-blurs a chat wallpaper ONCE off the UI thread using SkiaSharp so
@@ -149,6 +171,7 @@ public sealed class UiBitmapCache
     public void Invalidate(string? relativeUrl)
     {
         _cache.Invalidate(relativeUrl);
+        _mediaCache.Invalidate(relativeUrl);
         if (!string.IsNullOrWhiteSpace(relativeUrl))
             _blurredCache.InvalidatePrefix($"{relativeUrl}@@blur:");
     }
@@ -156,10 +179,11 @@ public sealed class UiBitmapCache
     public void Clear()
     {
         _cache.Clear();
+        _mediaCache.Clear();
         _blurredCache.Clear();
     }
 
-    public int Count => _cache.Count;
+    public int Count => Math.Max(_cache.Count, _mediaCache.Count);
 
     public static Bitmap? RenderPreBlurredWallpaper(byte[] imageBytes, int blurRadiusPx, int maxEdgePx = 1600)
     {

@@ -12,6 +12,7 @@ using NAudio.Wave;
 using Pry.App.DesktopPet;
 using Pry.Client;
 using Pry.Contracts;
+using Pry.Core.Expression;
 using Pry.Core.Models;
 using Pry.App.Services;
 
@@ -33,6 +34,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     private readonly List<CharacterSummaryResponse> _characters = [];
     private readonly List<MediaAssetResponse> _attachments = [];
     private readonly List<StickerResponse> _stickers = [];
+    private string? _lastStickerPickerTab;
     private readonly Dictionary<string, ConversationDraft> _drafts = new(StringComparer.Ordinal);
     private MediaUploadPolicyResponse? _mediaPolicy;
     private ClientPreferencesResponse? _preferences;
@@ -105,6 +107,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     public Window HostWindow => this;
     public string AccentColor => _preferences?.Theme.AccentColor ?? "#2563EB";
     public event Func<Task>? RestartRequested;
+    public event Func<Task>? StorageRestartRequested;
     public event Action<DesktopPetPreferences>? DesktopPetPreferencesChanged;
     public event Action<string, CharacterSummaryResponse?>? ActiveConversationChanged;
     public event Action? ToggleDesktopPetRequested;
@@ -593,6 +596,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         _composer.StopTyping();
         UpdateTypingIndicator(false, null);
         _visibleMessages = [];
+        _updatingTimeline = false;
         _visibleMessageWindow = DefaultVisibleMessageWindow;
         LoadOlderMessagesButton.IsVisible = false;
         _renderedEntries.Clear();
@@ -635,7 +639,11 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         var offset = MessageScroll.Offset;
         IReadOnlyList<ChatMessage> messages;
         try { messages = await _api.GetMessagesAsync(roomId, 300); }
-        catch { return; }
+        catch
+        {
+            if (loadRevision == _messageLoadRevision) _updatingTimeline = false;
+            return;
+        }
         if (loadRevision != _messageLoadRevision || revision != _roomRevision || roomId != _conversationId) return;
         follow = !preservePosition || IsAtMessageBottom();
         offset = MessageScroll.Offset;
@@ -817,10 +825,14 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             };
             if (!isSticker)
             {
+                var capturedMediaUrl = mediaUrl!;
                 imageHost.PointerPressed += (_, args) =>
                 {
                     if (!args.GetCurrentPoint(imageHost).Properties.IsLeftButtonPressed) return;
-                    if (image.Source is Bitmap bmp) OpenLightbox(bmp);
+                    if (_bitmaps.TryGetMedia(capturedMediaUrl, out var cachedMedia) && cachedMedia is not null)
+                        OpenLightbox(cachedMedia);
+                    else if (image.Source is Bitmap bmp)
+                        OpenLightbox(bmp);
                 };
             }
             content.Children.Add(imageHost);
@@ -1021,15 +1033,19 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
 
     private async Task LoadMessageImageAsync(Image image, string relativeUrl)
     {
-        if (_bitmaps.TryGet(relativeUrl, out var cached) && cached is not null)
+        if (_bitmaps.TryGetMedia(relativeUrl, out var cached) && cached is not null)
         {
-            image.Source = cached;
+            AnimatedImagePlayer.Bind(image, cached);
             image.IsVisible = true;
             return;
         }
-        var bitmap = await _bitmaps.GetAsync(relativeUrl);
-        if (bitmap is null) return;
-        await Dispatcher.UIThread.InvokeAsync(() => { image.Source = bitmap; image.IsVisible = true; });
+        var media = await _bitmaps.GetMediaAsync(relativeUrl);
+        if (media is null) return;
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            AnimatedImagePlayer.Bind(image, media);
+            image.IsVisible = true;
+        });
     }
 
     private ContextMenu CreateMessageContextMenu(ChatMessage message, bool isUser) =>
@@ -1429,6 +1445,10 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         {
             ConversationTitleText.Text = current.Title;
             DrawerPinRoomButton.Content = current.IsPinned ? "取消置顶当前对话" : "置顶当前对话";
+            var latestLocalId = _visibleMessages.LastOrDefault()?.Id ?? 0;
+            var latestServerId = current.LastMessageId ?? 0;
+            if (latestServerId > latestLocalId || (latestServerId == 0 && _visibleMessages.Count > 0))
+                _ = ReloadMessagesAsync(current.Id, _roomRevision, preservePosition: true);
         }
         ApplyRoomFilter();
     }
@@ -1483,8 +1503,8 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
         if (_userAvatarBitmap is not null) { img.Source = _userAvatarBitmap; img.IsVisible = true; fb.IsVisible = false; }
 
         var flyout = new Flyout { Placement = PlacementMode.RightEdgeAlignedTop };
-        var editBtn = new Button { Content = "编辑个人资料与设置", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(10) };
-        editBtn.Click += (_, _) => { flyout.Hide(); OpenSettings_Click(SettingsNavButton, new RoutedEventArgs()); };
+        var editBtn = new Button { Content = "编辑个人资料", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(10) };
+        editBtn.Click += (_, _) => { flyout.Hide(); OpenSettings(PrySettingsSection.Profile); };
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 12 };
         header.Children.Add(avatar);
         var info = new StackPanel
@@ -1966,12 +1986,13 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
 
     private async Task LoadAttachmentPreviewAsync(Border host, string url)
     {
-        var bitmap = await _bitmaps.GetAsync(url);
-        if (bitmap is null) return;
+        var media = await _bitmaps.GetMediaAsync(url);
+        if (media is null) return;
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            var image = new Image { Source = bitmap, Stretch = Stretch.UniformToFill };
+            var image = new Image { Stretch = Stretch.UniformToFill };
             RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.MediumQuality);
+            AnimatedImagePlayer.Bind(image, media);
             host.Padding = new Thickness(0);
             host.ClipToBounds = true;
             host.Child = image;
@@ -1980,92 +2001,607 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
 
     private static string ContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
-        ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp",
+        ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg", ".webp" => "image/webp", ".gif" => "image/gif",
         ".txt" or ".md" => "text/plain", ".csv" => "text/csv", ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         _ => "application/octet-stream"
     };
+
+    private static string ResolveStickerPack(StickerResponse item) =>
+        StickerCatalog.NormalizePackName(item.Pack, item.Source);
+
+    private static bool IsStickerEditableInPicker(StickerResponse item) =>
+        item.Source == StickerSource.User || item.Id.StartsWith(StickerCatalog.CustomBuiltInIdPrefix, StringComparison.Ordinal);
+
+    private async Task<int> ImportStickersIntoPackAsync(string packName)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = $"导入表情到「{packName}」（支持多选）",
+            AllowMultiple = true,
+            FileTypeFilter = [FilePickerFileTypes.ImageAll]
+        });
+        if (files.Count == 0) return 0;
+
+        var localPaths = files
+            .Select(f => (File: f, Path: f.TryGetLocalPath()))
+            .Where(x => !string.IsNullOrWhiteSpace(x.Path) && File.Exists(x.Path))
+            .ToArray();
+        var gifTotal = localPaths.Count(x => StickerCatalog.IsAnimatedPath(x.Path));
+        var gifIndex = 0;
+
+        var importedCount = 0;
+        foreach (var entry in localPaths)
+        {
+            var path = entry.Path!;
+            var fileName = entry.File.Name;
+            var baseName = Path.GetFileNameWithoutExtension(fileName)?.Trim();
+            var name = string.IsNullOrWhiteSpace(baseName) ? "未命名表情" : baseName;
+            IReadOnlyList<string> tags = [name];
+            string? motionDescription = null;
+
+            if (StickerCatalog.IsAnimatedPath(path))
+            {
+                gifIndex++;
+                var gifBytes = await File.ReadAllBytesAsync(path);
+                var dialog = new GifStickerImportDialog(_api, gifBytes, fileName, packName, gifIndex, gifTotal);
+                var review = await dialog.ShowDialog<GifStickerImportResult?>(this);
+                if (review is null) continue;
+                name = review.Name;
+                motionDescription = review.MotionDescription;
+                tags = review.Emotions;
+            }
+
+            await using var stream = File.OpenRead(path);
+            var media = await _api.UploadAsync(stream, fileName, ContentType(path));
+            await _api.ImportStickerAsync(media.Id, name, tags, pack: packName, motionDescription: motionDescription);
+            importedCount++;
+        }
+        return importedCount;
+    }
 
     private async void Sticker_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not Control anchor) return;
         try
         {
-            var stickers = (await _api.GetStickersAsync()).Where(item => item.Enabled).ToArray();
-            _stickers.Clear(); _stickers.AddRange(stickers);
-            if (stickers.Length == 0) { await ShowNoticeAsync("没有可用表情", "可以稍后在表情管理中导入表情。"); return; }
-            var grid = new WrapPanel { Orientation = Orientation.Horizontal };
+            var stickers = (await _api.GetStickersAsync()).Where(item => item.Enabled).ToList();
+            var packs = await _api.GetStickerPacksAsync();
+            _stickers.Clear();
+            _stickers.AddRange(stickers);
+
             var flyout = new Flyout { Placement = PlacementMode.TopEdgeAlignedLeft, FlyoutPresenterClasses = { "sticker-flyout" } };
-            Button all = null!, builtIn = null!, mine = null!;
-            void Render(StickersView view)
+            var grid = new WrapPanel { Orientation = Orientation.Horizontal };
+            var tabStrip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            var statusText = new TextBlock
             {
-                all.Classes.Set("active", view == StickersView.All);
-                builtIn.Classes.Set("active", view == StickersView.BuiltIn);
-                mine.Classes.Set("active", view == StickersView.User);
+                FontSize = 11.5,
+                Foreground = PryVisualTheme.Get("Muted"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                IsVisible = false
+            };
+
+            // Sleek inline prompt strip for create-tab / rename-tab / rename-sticker without closing the flyout
+            var promptLabel = new TextBlock { FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            var promptBox = new TextBox { MinHeight = 28, Height = 28, FontSize = 12.5, MaxLength = 40, Padding = new Thickness(8, 3) };
+            var promptConfirm = new Button { Content = "确定", Classes = { "primary" }, Height = 28, MinHeight = 28, Padding = new Thickness(10, 0), CornerRadius = new CornerRadius(8), FontSize = 12 };
+            var promptCancel = new Button { Content = "取消", Height = 28, MinHeight = 28, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(8), FontSize = 12 };
+            var promptGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 6 };
+            promptGrid.Children.Add(promptLabel);
+            Grid.SetColumn(promptBox, 1); promptGrid.Children.Add(promptBox);
+            Grid.SetColumn(promptConfirm, 2); promptGrid.Children.Add(promptConfirm);
+            Grid.SetColumn(promptCancel, 3); promptGrid.Children.Add(promptCancel);
+            var promptBar = new Border
+            {
+                IsVisible = false,
+                Padding = new Thickness(8, 6),
+                CornerRadius = new CornerRadius(10),
+                Background = PryVisualTheme.Get("Card"),
+                BorderBrush = PryVisualTheme.Get("Accent"),
+                BorderThickness = new Thickness(1),
+                Child = promptGrid
+            };
+            Func<string, Task>? promptAction = null;
+
+            void ShowStatus(string text)
+            {
+                statusText.Text = text;
+                statusText.IsVisible = !string.IsNullOrWhiteSpace(text);
+            }
+
+            void HidePrompt()
+            {
+                promptBar.IsVisible = false;
+                promptAction = null;
+            }
+
+            void OpenInlinePrompt(string title, string initial, string watermark, Func<string, Task> onConfirm)
+            {
+                promptLabel.Text = title;
+                promptBox.Watermark = watermark;
+                promptBox.Text = initial;
+                promptAction = onConfirm;
+                promptBar.IsVisible = true;
+                Dispatcher.UIThread.Post(() => { promptBox.Focus(); promptBox.SelectAll(); }, DispatcherPriority.Input);
+            }
+
+            async Task SubmitPromptAsync()
+            {
+                var action = promptAction;
+                var value = promptBox.Text?.Trim() ?? "";
+                if (action is null) return;
+                if (string.IsNullOrWhiteSpace(value)) { ShowStatus("名称不能为空"); return; }
+                promptConfirm.IsEnabled = false;
+                try
+                {
+                    await action(value);
+                    HidePrompt();
+                }
+                catch (Exception ex) { ShowStatus(PryErrorPresenter.Describe(ex).Headline); }
+                finally { promptConfirm.IsEnabled = true; }
+            }
+
+            promptConfirm.Click += async (_, _) => await SubmitPromptAsync();
+            promptCancel.Click += (_, _) => HidePrompt();
+            promptBox.KeyDown += async (_, args) =>
+            {
+                if (args.Key == Key.Enter) { args.Handled = true; await SubmitPromptAsync(); }
+                else if (args.Key == Key.Escape) { args.Handled = true; HidePrompt(); }
+            };
+
+            string activeTabKey = ResolveInitialTab();
+            string ResolveInitialTab()
+            {
+                if (!string.IsNullOrWhiteSpace(_lastStickerPickerTab) && IsValidTabKey(_lastStickerPickerTab))
+                    return _lastStickerPickerTab;
+                var currentCharName = _character?.Name?.Trim();
+                if (!string.IsNullOrWhiteSpace(currentCharName) &&
+                    packs.BuiltInPacks.Any(p => string.Equals(p.Name, currentCharName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var match = packs.BuiltInPacks.First(p => string.Equals(p.Name, currentCharName, StringComparison.OrdinalIgnoreCase));
+                    return "builtin:" + match.Name;
+                }
+                if (packs.BuiltInPacks.Count > 0) return "builtin:" + packs.BuiltInPacks[0].Name;
+                return "all";
+            }
+
+            bool IsValidTabKey(string key) =>
+                key == "all" ||
+                (key.StartsWith("builtin:", StringComparison.Ordinal) &&
+                 packs.BuiltInPacks.Any(p => string.Equals(p.Name, key[8..], StringComparison.OrdinalIgnoreCase))) ||
+                (key.StartsWith("user:", StringComparison.Ordinal) &&
+                 packs.UserPacks.Any(p => string.Equals(p.Name, key[5..], StringComparison.OrdinalIgnoreCase)));
+
+            string DefaultTargetUserPack() =>
+                activeTabKey.StartsWith("user:", StringComparison.Ordinal)
+                    ? activeTabKey[5..]
+                    : (packs.UserPacks.FirstOrDefault()?.Name ?? StickerCatalog.DefaultUserPackName);
+
+            async Task ReloadDataAsync(string? nextTabKey = null)
+            {
+                var freshStickers = (await _api.GetStickersAsync()).Where(item => item.Enabled).ToList();
+                packs = await _api.GetStickerPacksAsync();
+                stickers.Clear();
+                stickers.AddRange(freshStickers);
+                _stickers.Clear();
+                _stickers.AddRange(freshStickers);
+                if (!string.IsNullOrWhiteSpace(nextTabKey) && IsValidTabKey(nextTabKey))
+                    activeTabKey = nextTabKey;
+                else if (!IsValidTabKey(activeTabKey))
+                    activeTabKey = ResolveInitialTab();
+                _lastStickerPickerTab = activeTabKey;
+                RenderTabs();
+                RenderGrid();
+            }
+
+            async Task RunImportAndReopenAsync(string targetPack)
+            {
+                flyout.Hide();
+                try
+                {
+                    var count = await ImportStickersIntoPackAsync(targetPack);
+                    if (count > 0)
+                    {
+                        _lastStickerPickerTab = "user:" + targetPack;
+                        await ReloadDataAsync("user:" + targetPack);
+                        ShowStatus($"已导入 {count} 个表情到「{targetPack}」");
+                    }
+                    flyout.ShowAt(anchor);
+                }
+                catch (Exception ex) { await ShowNoticeAsync("导入表情失败", ex); }
+            }
+
+            void BeginCreatePackPrompt() => OpenInlinePrompt("新建标签页", "", "输入自定义标签页名称…", async newName =>
+            {
+                await _api.CreateStickerPackAsync(newName);
+                await ReloadDataAsync("user:" + newName);
+                ShowStatus($"已新建表情标签页「{newName}」");
+            });
+
+            void BeginRenamePackPrompt(string oldName) => OpenInlinePrompt("重命名标签页", oldName, "输入新的标签页名称…", async newName =>
+            {
+                if (string.Equals(oldName, newName, StringComparison.Ordinal)) return;
+                await _api.RenameStickerPackAsync(oldName, newName);
+                var nextKey = string.Equals(activeTabKey, "user:" + oldName, StringComparison.OrdinalIgnoreCase)
+                    ? "user:" + newName
+                    : activeTabKey;
+                await ReloadDataAsync(nextKey);
+                ShowStatus($"已将标签页重命名为「{newName}」");
+            });
+
+            async Task DeletePackQuickAsync(string packName)
+            {
+                try
+                {
+                    await _api.DeleteStickerPackAsync(packName);
+                    var nextKey = string.Equals(activeTabKey, "user:" + packName, StringComparison.OrdinalIgnoreCase) ? "all" : activeTabKey;
+                    await ReloadDataAsync(nextKey);
+                    ShowStatus($"已删除标签页「{packName}」（原有表情已安全移至保留标签页）");
+                }
+                catch (Exception ex) { ShowStatus(PryErrorPresenter.Describe(ex).Headline); }
+            }
+
+            void BeginRenameStickerPrompt(StickerResponse sticker) => OpenInlinePrompt("重命名表情", sticker.Name, "输入新的表情名称…", async newName =>
+            {
+                if (string.Equals(sticker.Name, newName, StringComparison.Ordinal)) return;
+                await _api.UpdateStickerAsync(sticker.Id, new UpdateStickerRequest(newName, sticker.Emotions, sticker.InteractionRole, sticker.LikelyBackchannel)
+                {
+                    Pack = ResolveStickerPack(sticker),
+                    MotionDescription = sticker.MotionDescription
+                });
+                await ReloadDataAsync(activeTabKey);
+                ShowStatus($"已将表情重命名为「{newName}」");
+            });
+
+            var emptyState = new StackPanel
+            {
+                Spacing = 10,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(16),
+                IsVisible = false
+            };
+
+            void RenderGrid()
+            {
                 grid.Children.Clear();
-                foreach (var sticker in stickers.Where(item =>
-                             view == StickersView.All ||
-                             view == StickersView.BuiltIn && item.Source == StickerSource.BuiltIn ||
-                             view == StickersView.User && item.Source == StickerSource.User))
+                emptyState.Children.Clear();
+                emptyState.IsVisible = false;
+
+                IEnumerable<StickerResponse> visible = stickers;
+                if (activeTabKey.StartsWith("builtin:", StringComparison.Ordinal))
+                {
+                    var packName = activeTabKey[8..];
+                    visible = stickers.Where(s => s.Source == StickerSource.BuiltIn &&
+                        string.Equals(ResolveStickerPack(s), packName, StringComparison.OrdinalIgnoreCase));
+                }
+                else if (activeTabKey.StartsWith("user:", StringComparison.Ordinal))
+                {
+                    var packName = activeTabKey[5..];
+                    visible = stickers.Where(s => s.Source == StickerSource.User &&
+                        string.Equals(ResolveStickerPack(s), packName, StringComparison.OrdinalIgnoreCase));
+                }
+
+                var listItems = visible.ToArray();
+                if (listItems.Length == 0)
+                {
+                    var isUserTab = activeTabKey.StartsWith("user:", StringComparison.Ordinal);
+                    var currentPack = DefaultTargetUserPack();
+                    emptyState.Children.Add(new TextBlock
+                    {
+                        Text = isUserTab ? $"「{currentPack}」里还没有表情" : "当前分类还没有表情",
+                        Foreground = PryVisualTheme.Get("Muted"),
+                        FontSize = 12.5,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    });
+                    var importQuick = new Button
+                    {
+                        Content = $"+ 导入图片到「{currentPack}」",
+                        Classes = { "primary" },
+                        CornerRadius = new CornerRadius(14),
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    };
+                    importQuick.Click += async (_, _) => await RunImportAndReopenAsync(currentPack);
+                    emptyState.Children.Add(importQuick);
+                    emptyState.IsVisible = true;
+                    return;
+                }
+
+                foreach (var sticker in listItems)
                 {
                     var image = new Image { Width = 68, Height = 68, Stretch = Stretch.Uniform };
                     RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.MediumQuality);
                     var button = new Button
                     {
-                        Width = 80, Height = 80, Margin = new Thickness(3), Padding = new Thickness(6),
+                        Width = 82, Height = 82, Margin = new Thickness(3), Padding = new Thickness(6),
                         CornerRadius = new CornerRadius(12), Content = image, Background = Brushes.Transparent
                     };
-                    ToolTip.SetTip(button, string.IsNullOrWhiteSpace(sticker.Name) ? "表情" : sticker.Name);
-                    button.Click += async (_, _) => { flyout.Hide(); await SendAsync(sticker.Id); };
+                    var packLabel = ResolveStickerPack(sticker);
+                    ToolTip.SetTip(button, $"{(string.IsNullOrWhiteSpace(sticker.Name) ? "表情" : sticker.Name)} · {packLabel}（右键可快速操作）");
+                    var captured = sticker;
+                    button.Click += async (_, _) => { flyout.Hide(); await SendAsync(captured.Id); };
+                    button.AddHandler(PointerPressedEvent, (_, args) =>
+                    {
+                        if (!args.GetCurrentPoint(button).Properties.IsRightButtonPressed) return;
+                        args.Handled = true;
+                        var menuItems = new List<object>();
+
+                        var sendItem = new MenuItem { Header = "发送表情" };
+                        sendItem.Click += async (_, _) => { flyout.Hide(); await SendAsync(captured.Id); };
+                        menuItems.Add(sendItem);
+
+                        if (IsStickerEditableInPicker(captured))
+                        {
+                            var renameItem = new MenuItem { Header = "重命名表情" };
+                            renameItem.Click += (_, _) => BeginRenameStickerPrompt(captured);
+                            menuItems.Add(renameItem);
+
+                            if (captured.Source == StickerSource.User && packs.UserPacks.Count > 1)
+                            {
+                                var currentStickerPack = ResolveStickerPack(captured);
+                                var moveSubItems = packs.UserPacks
+                                    .Where(p => !string.Equals(p.Name, currentStickerPack, StringComparison.OrdinalIgnoreCase))
+                                    .Select(p =>
+                                    {
+                                        var targetPack = p.Name;
+                                        var mi = new MenuItem { Header = targetPack };
+                                        mi.Click += async (_, _) =>
+                                        {
+                                            try
+                                            {
+                                                await _api.UpdateStickerAsync(captured.Id,
+                                                    new UpdateStickerRequest(captured.Name, captured.Emotions, captured.InteractionRole, captured.LikelyBackchannel)
+                                                    {
+                                                        Pack = targetPack,
+                                                        MotionDescription = captured.MotionDescription
+                                                    });
+                                                await ReloadDataAsync(activeTabKey);
+                                                ShowStatus($"已将「{captured.Name}」移动到「{targetPack}」");
+                                            }
+                                            catch (Exception ex) { ShowStatus(PryErrorPresenter.Describe(ex).Headline); }
+                                        };
+                                        return mi;
+                                    }).ToArray();
+                                if (moveSubItems.Length > 0)
+                                    menuItems.Add(new MenuItem { Header = "移动到标签页", ItemsSource = moveSubItems });
+                            }
+
+                            var deleteItem = new MenuItem { Header = "删除表情", Foreground = PryVisualTheme.Get("Error") };
+                            deleteItem.Click += async (_, _) =>
+                            {
+                                try
+                                {
+                                    await _api.DeleteStickerAsync(captured.Id);
+                                    await ReloadDataAsync(activeTabKey);
+                                    ShowStatus($"已删除表情「{captured.Name}」");
+                                }
+                                catch (Exception ex) { ShowStatus(PryErrorPresenter.Describe(ex).Headline); }
+                            };
+                            menuItems.Add(deleteItem);
+                        }
+
+                        menuItems.Add(new Separator());
+                        if (activeTabKey.StartsWith("user:", StringComparison.Ordinal))
+                        {
+                            var activeUserPack = activeTabKey[5..];
+                            var importHere = new MenuItem { Header = $"导入图片到「{activeUserPack}」" };
+                            importHere.Click += async (_, _) => await RunImportAndReopenAsync(activeUserPack);
+                            menuItems.Add(importHere);
+                        }
+                        var inspectItem = new MenuItem { Header = "在表情管理中查看" };
+                        inspectItem.Click += (_, _) => { flyout.Hide(); OpenStickerManager(captured.Id); };
+                        menuItems.Add(inspectItem);
+
+                        var cm = new ContextMenu { ItemsSource = menuItems };
+                        button.ContextMenu = cm;
+                        cm.Open(button);
+                    }, RoutingStrategies.Tunnel, true);
+
                     grid.Children.Add(button);
-                    _ = LoadMessageImageAsync(image, sticker.ContentUrl);
+                    _ = LoadMessageImageAsync(image, captured.ContentUrl);
                 }
             }
-            var list = new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            Button TabChip(string label) => new() { Classes = { "chip" }, Content = label };
-            all = TabChip("全部"); builtIn = TabChip("内置"); mine = TabChip("我的");
-            var manage = new Button { Classes = { "chip" }, Content = "管理表情" };
-            all.Click += (_, _) => Render(StickersView.All);
-            builtIn.Click += (_, _) => Render(StickersView.BuiltIn);
-            mine.Click += (_, _) => Render(StickersView.User);
-            manage.Click += (_, _) =>
+
+            void RenderTabs()
+            {
+                tabStrip.Children.Clear();
+
+                Button MakeTabChip(string label, string key, string? tip = null)
+                {
+                    var chip = new Button { Classes = { "chip" }, Content = label };
+                    chip.Classes.Set("active", string.Equals(activeTabKey, key, StringComparison.OrdinalIgnoreCase));
+                    if (!string.IsNullOrWhiteSpace(tip)) ToolTip.SetTip(chip, tip);
+                    chip.Click += (_, _) =>
+                    {
+                        activeTabKey = key;
+                        _lastStickerPickerTab = key;
+                        HidePrompt();
+                        RenderTabs();
+                        RenderGrid();
+                    };
+                    return chip;
+                }
+
+                var allChip = MakeTabChip("全部", "all", "查看所有可用表情");
+                allChip.AddHandler(PointerPressedEvent, (_, args) =>
+                {
+                    if (!args.GetCurrentPoint(allChip).Properties.IsRightButtonPressed) return;
+                    args.Handled = true;
+                    var addTab = new MenuItem { Header = "新建自定义标签页" };
+                    addTab.Click += (_, _) => BeginCreatePackPrompt();
+                    var openMgr = new MenuItem { Header = "打开表情管理" };
+                    openMgr.Click += (_, _) => { flyout.Hide(); OpenStickerManager(); };
+                    var cm = new ContextMenu { ItemsSource = new object[] { addTab, openMgr } };
+                    allChip.ContextMenu = cm;
+                    cm.Open(allChip);
+                }, RoutingStrategies.Tunnel, true);
+                tabStrip.Children.Add(allChip);
+
+                foreach (var bp in packs.BuiltInPacks)
+                {
+                    var key = "builtin:" + bp.Name;
+                    var chip = MakeTabChip(bp.Name, key, $"角色「{bp.Name}」专属内置表情（共 {bp.Count} 个，仅同名角色会自动发送）");
+                    chip.AddHandler(PointerPressedEvent, (_, args) =>
+                    {
+                        if (!args.GetCurrentPoint(chip).Properties.IsRightButtonPressed) return;
+                        args.Handled = true;
+                        var addTab = new MenuItem { Header = "新建自定义标签页" };
+                        addTab.Click += (_, _) => BeginCreatePackPrompt();
+                        var openMgr = new MenuItem { Header = "打开表情管理" };
+                        openMgr.Click += (_, _) => { flyout.Hide(); OpenStickerManager(); };
+                        var cm = new ContextMenu { ItemsSource = new object[] { addTab, openMgr } };
+                        chip.ContextMenu = cm;
+                        cm.Open(chip);
+                    }, RoutingStrategies.Tunnel, true);
+                    tabStrip.Children.Add(chip);
+                }
+
+                foreach (var up in packs.UserPacks)
+                {
+                    var packName = up.Name;
+                    var key = "user:" + packName;
+                    var chip = MakeTabChip(packName, key, $"自定义表情标签页「{packName}」（共 {up.Count} 个，右键可重命名/导入/删除）");
+                    chip.AddHandler(PointerPressedEvent, (_, args) =>
+                    {
+                        if (!args.GetCurrentPoint(chip).Properties.IsRightButtonPressed) return;
+                        args.Handled = true;
+                        var items = new List<object>();
+
+                        var importItem = new MenuItem { Header = $"导入图片到「{packName}」" };
+                        importItem.Click += async (_, _) => await RunImportAndReopenAsync(packName);
+                        items.Add(importItem);
+
+                        var renameItem = new MenuItem { Header = "重命名标签页" };
+                        renameItem.Click += (_, _) => BeginRenamePackPrompt(packName);
+                        items.Add(renameItem);
+
+                        var createItem = new MenuItem { Header = "新建标签页" };
+                        createItem.Click += (_, _) => BeginCreatePackPrompt();
+                        items.Add(createItem);
+
+                        if (packs.UserPacks.Count > 1)
+                        {
+                            var deleteItem = new MenuItem { Header = "删除标签页", Foreground = PryVisualTheme.Get("Error") };
+                            deleteItem.Click += async (_, _) => await DeletePackQuickAsync(packName);
+                            items.Add(new Separator());
+                            items.Add(deleteItem);
+                        }
+
+                        var cm = new ContextMenu { ItemsSource = items };
+                        chip.ContextMenu = cm;
+                        cm.Open(chip);
+                    }, RoutingStrategies.Tunnel, true);
+                    tabStrip.Children.Add(chip);
+                }
+            }
+
+            var gridContainer = new Grid { Background = Brushes.Transparent, Children = { grid, emptyState } };
+            var list = new ScrollViewer
+            {
+                Content = gridContainer,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            // Right-clicking empty area of the sticker grid opens quick pack/import actions
+            gridContainer.AddHandler(PointerPressedEvent, (_, args) =>
+            {
+                if (!args.GetCurrentPoint(gridContainer).Properties.IsRightButtonPressed) return;
+                if (args.Handled) return;
+                args.Handled = true;
+                var targetPack = DefaultTargetUserPack();
+                var importHere = new MenuItem { Header = $"导入图片到「{targetPack}」" };
+                importHere.Click += async (_, _) => await RunImportAndReopenAsync(targetPack);
+                var createTab = new MenuItem { Header = "新建自定义标签页" };
+                createTab.Click += (_, _) => BeginCreatePackPrompt();
+                var openMgr = new MenuItem { Header = "打开表情管理" };
+                openMgr.Click += (_, _) => { flyout.Hide(); OpenStickerManager(); };
+                var cm = new ContextMenu { ItemsSource = new object[] { importHere, createTab, new Separator(), openMgr } };
+                gridContainer.ContextMenu = cm;
+                cm.Open(gridContainer);
+            }, RoutingStrategies.Bubble, false);
+
+            var tabScroll = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = tabStrip
+            };
+            var addPackBtn = new Button
+            {
+                Classes = { "chip" },
+                Content = "+",
+                Padding = new Thickness(9, 0),
+                FontWeight = FontWeight.Bold
+            };
+            ToolTip.SetTip(addPackBtn, "新建自定义表情标签页");
+            addPackBtn.Click += (_, _) => BeginCreatePackPrompt();
+
+            var manageBtn = new Button { Classes = { "chip" }, Content = "管理" };
+            ToolTip.SetTip(manageBtn, "打开完整表情库管理");
+            manageBtn.Click += (_, _) =>
             {
                 flyout.Hide();
                 OpenStickerManager();
             };
+
             var packBar = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto"), ColumnSpacing = 4,
-                Children = { all, builtIn, mine, manage }
+                ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
+                ColumnSpacing = 4,
+                Children = { tabScroll, addPackBtn, manageBtn }
             };
-            Grid.SetColumn(builtIn, 1); Grid.SetColumn(mine, 2); Grid.SetColumn(manage, 4);
+            Grid.SetColumn(addPackBtn, 1);
+            Grid.SetColumn(manageBtn, 2);
+
             var content = new Grid
             {
-                Width = 372, Height = 408, RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 10,
-                Margin = new Thickness(12), Children = { list, packBar }
+                Width = 420,
+                Height = 448,
+                RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"),
+                RowSpacing = 8,
+                Margin = new Thickness(12),
+                Children = { promptBar, list, packBar, statusText }
             };
-            Grid.SetRow(packBar, 1);
+            Grid.SetRow(list, 1);
+            Grid.SetRow(packBar, 2);
+            Grid.SetRow(statusText, 3);
+
             flyout.Content = new Border
             {
                 Background = PryVisualTheme.Get("Popup"),
-                BorderBrush = PryVisualTheme.Get("FloatingBorder"), BorderThickness = new Thickness(1),
+                BorderBrush = PryVisualTheme.Get("FloatingBorder"),
+                BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(16),
                 BoxShadow = new BoxShadows(new BoxShadow { OffsetY = 10, Blur = 28, Color = Color.Parse("#30000000") }),
                 Child = content
             };
-            Render(StickersView.All);
+
+            _lastStickerPickerTab = activeTabKey;
+            RenderTabs();
+            RenderGrid();
             flyout.ShowAt(anchor);
         }
         catch (Exception ex) { await ShowNoticeAsync("表情加载失败", ex); }
     }
 
-    private void OpenStickerManager()
+    private void OpenStickerManager(string? selectStickerId = null)
     {
-        var manager = new PryMessengerStickerWindow(_api, _bitmaps);
-        manager.CloseRequested += () => CloseWorkspacePage();
+        var manager = new PryMessengerStickerWindow(_api, _bitmaps, selectStickerId);
+        manager.CloseRequested += async () =>
+        {
+            CloseWorkspacePage();
+            if (manager.Changed)
+            {
+                try
+                {
+                    var updated = await _api.GetStickersAsync();
+                    _stickers.Clear();
+                    _stickers.AddRange(updated.Where(item => item.Enabled));
+                }
+                catch { }
+            }
+        };
         ShowWorkspacePage("表情管理", manager);
     }
-
-    private enum StickersView { All, BuiltIn, User }
 
     private void ShowCharacters_Click(object? sender, RoutedEventArgs e)
     {
@@ -2108,9 +2644,19 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     }
 
     private void OpenSettings_Click(object? sender, RoutedEventArgs e)
+        => OpenSettings(PrySettingsSection.Appearance);
+
+    private void OpenSettings(PrySettingsSection initialSection = PrySettingsSection.Appearance)
     {
         SetActiveNav(SettingsNavButton);
-        var page = new PryMessengerSettingsWindow(_api, _character?.Id, _conversationId, _petRegistry);
+        var page = new PryMessengerSettingsWindow(_api, _character?.Id, _conversationId, _petRegistry, initialSection);
+        page.SectionChanged += section =>
+            WorkspacePageTitle.Text = section == PrySettingsSection.Profile ? "个人资料" : "设置与后台管理";
+        page.StorageRestartRequested += async () =>
+        {
+            CloseWorkspacePage();
+            if (StorageRestartRequested is not null) await StorageRestartRequested.Invoke();
+        };
         page.CloseRequested += async () =>
         {
             if (page.Saved)
@@ -2120,6 +2666,8 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
                 _preferences = await _api.GetPreferencesAsync();
                 _bitmaps.Invalidate(previousBg);
                 _bitmaps.Invalidate(previousAvatar);
+                _bitmaps.Invalidate(_preferences.BackgroundUrl);
+                _bitmaps.Invalidate(_preferences.UserAvatarUrl);
                 await ApplyBackgroundAsync();
                 ApplyChromeMaterial();
                 await ApplyUserAvatarAsync();
@@ -2131,7 +2679,7 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
             if (page.Saved && page.LayoutChanged) await ShowRestartPromptAsync();
             else CloseWorkspacePage();
         };
-        ShowWorkspacePage("设置与后台管理", page);
+        ShowWorkspacePage(initialSection == PrySettingsSection.Profile ? "个人资料" : "设置与后台管理", page);
     }
 
     private async Task ShowRestartPromptAsync()
@@ -2300,11 +2848,23 @@ public sealed partial class PryMessengerWindow : Window, IPryMainWindow, IMessen
     // Image Lightbox
     private void OpenLightbox(Bitmap bitmap)
     {
+        AnimatedImagePlayer.Unbind(LightboxImage);
         LightboxImage.Source = bitmap;
         ImageLightbox.IsVisible = true;
         UiMotion.AnimateScaleIn(LightboxImage, 0.94, 180);
     }
-    private void CloseLightbox() { ImageLightbox.IsVisible = false; LightboxImage.Source = null; }
+    private void OpenLightbox(DecodedImageAsset media)
+    {
+        AnimatedImagePlayer.Bind(LightboxImage, media);
+        ImageLightbox.IsVisible = true;
+        UiMotion.AnimateScaleIn(LightboxImage, 0.94, 180);
+    }
+    private void CloseLightbox()
+    {
+        AnimatedImagePlayer.Unbind(LightboxImage);
+        ImageLightbox.IsVisible = false;
+        LightboxImage.Source = null;
+    }
     private void CloseLightbox_Click(object? sender, RoutedEventArgs e) => CloseLightbox();
     private void CloseLightbox_PointerPressed(object? sender, PointerPressedEventArgs e) => CloseLightbox();
 

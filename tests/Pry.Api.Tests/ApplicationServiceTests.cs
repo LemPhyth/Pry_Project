@@ -587,6 +587,86 @@ public sealed class ApplicationServiceTests
     }
 
     [Fact]
+    public async Task Built_in_pry_preset_merges_dual_prompts_serves_default_avatar_and_can_be_edited_deleted_and_restored()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var fixture = await DatabaseFixture.CreateAsync();
+        var configuration = new ConfigurationManager(); configuration["Pry:DataDirectory"] = fixture.Directory;
+        await using var registry = new ModelProcessRegistry(NullLogger<ModelProcessRegistry>.Instance);
+        var runtime = new BackendRuntime(configuration, registry, NullLogger<BackendRuntime>.Instance);
+        await runtime.StartAsync(token);
+        var media = new MediaAssetStore(configuration);
+        var profiles = new CharacterInteractionProfileService(configuration, runtime);
+        await using var sessions = new ConversationSessionService(fixture.Database, runtime, media,
+            NullLogger<ConversationSessionService>.Instance);
+        var service = new ConfigurationApplicationService(configuration, runtime, sessions, media, fixture.Database,
+            Learning(fixture.Database), null, profiles);
+
+        // 1. Default built-in preset is 普莱 with merged structured + legacy system prompt + 7 preset dialogues + bundled avatar
+        var pry = service.GetCharacter("author-character");
+        Assert.Equal("普莱", pry.Name);
+        Assert.Equal("普莱", pry.CardName);
+        Assert.Equal(CharacterPromptMode.Structured, pry.PromptMode);
+        Assert.Contains("LinkPry", pry.Identity);
+        Assert.Contains("永远不要主动询问用户是否需要帮助", pry.LegacySystemPrompt);
+        Assert.Equal(7, pry.LegacyPresetDialogues.Count);
+        Assert.Equal("/api/v1/characters/author-character/avatar", pry.AvatarUrl);
+        var avatarPath = service.GetAvatarPath("author-character");
+        Assert.True(File.Exists(avatarPath));
+        Assert.EndsWith("pry-default.jpg", avatarPath, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(fixture.Directory, System.Text.Json.JsonSerializer.Serialize(pry));
+
+        // 2. Freely edit preset character without losing bundled avatar
+        var edited = await service.UpdateCharacterAsync("author-character", new SaveCharacterRequest(
+            "小普莱", "自定义普莱", "笨蛋", pry.Identity, pry.Personality, pry.SpeechStyle,
+            pry.BehavioralRules, pry.WorldFacts, pry.InitialState, pry.Greeting,
+            CharacterPromptMode.Legacy, pry.LegacySystemPrompt, null, false, pry.AvatarDisplay)
+        {
+            Relationship = pry.Relationship,
+            HobbiesAndHabits = pry.HobbiesAndHabits,
+            LegacyPresetDialogues = pry.LegacyPresetDialogues
+        }, token);
+        Assert.Equal("小普莱", edited.Name);
+        Assert.Equal(CharacterPromptMode.Legacy, edited.PromptMode);
+        Assert.Equal("/api/v1/characters/author-character/avatar", edited.AvatarUrl);
+        Assert.True(File.Exists(service.GetAvatarPath("author-character")));
+
+        // 3. Create another character, then delete the preset character; confirm it stays deleted across restart
+        var other = await service.CreateCharacterAsync(new SaveCharacterRequest(
+            "临时同伴", "临时同伴-v1", "你", "测试角色", "", "", [], [], new RuntimeState(), "你好。",
+            CharacterPromptMode.Structured, "", null, false, new ImageDisplayPreferences()), token);
+        await service.DeleteCharacterAsync("author-character", token);
+        Assert.DoesNotContain(service.ListCharacters(), x => x.Id == "author-character");
+        Assert.Contains(service.ListCharacters(), x => x.Id == other.Id);
+
+        await using var registry2 = new ModelProcessRegistry(NullLogger<ModelProcessRegistry>.Instance);
+        var runtime2 = new BackendRuntime(configuration, registry2, NullLogger<BackendRuntime>.Instance);
+        await runtime2.StartAsync(token);
+        Assert.DoesNotContain(runtime2.Characters, x => x.Id == "author-character");
+
+        // 4. One-click replenish restores built-in 普莱 with default merged fields & default avatar
+        var restored = await service.RestorePresetCharacterAsync(new RestorePresetCharacterRequest(ResetIfExists: false), token);
+        Assert.Equal("author-character", restored.Id);
+        Assert.Equal("普莱", restored.Name);
+        Assert.Equal("普莱", restored.CardName);
+        Assert.Equal(CharacterPromptMode.Structured, restored.PromptMode);
+        Assert.Equal(7, restored.LegacyPresetDialogues.Count);
+        Assert.Equal("/api/v1/characters/author-character/avatar", restored.AvatarUrl);
+        Assert.Contains(service.ListCharacters(), x => x.Id == "author-character");
+
+        // 5. ResetIfExists restores an edited preset back to factory defaults
+        await service.UpdateCharacterAsync("author-character", new SaveCharacterRequest(
+            "改坏的名字", "改坏的卡", "你", "临时改坏", "", "", [], [], new RuntimeState(), "嗨",
+            CharacterPromptMode.Structured, "", null, true, new ImageDisplayPreferences()), token);
+        Assert.Null(service.GetCharacter("author-character").AvatarUrl);
+
+        var reset = await service.RestorePresetCharacterAsync(new RestorePresetCharacterRequest(ResetIfExists: true), token);
+        Assert.Equal("普莱", reset.Name);
+        Assert.Equal("/api/v1/characters/author-character/avatar", reset.AvatarUrl);
+        Assert.Equal(7, reset.LegacyPresetDialogues.Count);
+    }
+
+    [Fact]
     public async Task Sticker_management_uses_managed_media_and_hides_storage_path()
     {
         await using var fixture = await DatabaseFixture.CreateAsync();

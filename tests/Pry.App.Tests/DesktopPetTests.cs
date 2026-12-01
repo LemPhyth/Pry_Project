@@ -409,6 +409,237 @@ public sealed class DesktopPetTests
         }
     }
 
+    [Fact]
+    public void Desktop_pet_sound_engine_synthesizes_valid_wav_for_every_effect_and_respects_preferences()
+    {
+        var defaults = new DesktopPetPreferences();
+        Assert.Null(defaults.SoundEnabled);
+        Assert.True(defaults.IsSoundEnabled);
+
+        var muted = defaults with { SoundEnabled = false };
+        Assert.False(muted.IsSoundEnabled);
+        var jsonDefault = System.Text.Json.JsonSerializer.Serialize(defaults, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Assert.DoesNotContain("soundEnabled", jsonDefault, StringComparison.Ordinal);
+        var jsonMuted = System.Text.Json.JsonSerializer.Serialize(muted, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Assert.Contains("\"soundEnabled\":false", jsonMuted, StringComparison.Ordinal);
+
+        foreach (var effect in Enum.GetValues<DesktopPetSoundEffect>())
+        {
+            var variants = effect == DesktopPetSoundEffect.TypingInput ? 3 : 1;
+            for (var variant = 0; variant < variants; variant++)
+            {
+                var wav = DesktopPetSoundEngine.SynthesizeWavBytes(effect, variant);
+                Assert.True(wav.Length > 44, $"WAV too short for {effect}#{variant}");
+                Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(wav, 0, 4));
+                Assert.Equal("WAVE", System.Text.Encoding.ASCII.GetString(wav, 8, 4));
+                Assert.Equal("fmt ", System.Text.Encoding.ASCII.GetString(wav, 12, 4));
+                Assert.Equal("data", System.Text.Encoding.ASCII.GetString(wav, 36, 4));
+
+                var sampleRate = BitConverter.ToInt32(wav, 24);
+                var bitsPerSample = BitConverter.ToInt16(wav, 34);
+                var dataBytes = BitConverter.ToInt32(wav, 40);
+                Assert.Equal(44100, sampleRate);
+                Assert.Equal(16, bitsPerSample);
+                Assert.Equal(wav.Length - 44, dataBytes);
+
+                var peak = 0;
+                for (var offset = 44; offset + 1 < wav.Length; offset += 2)
+                {
+                    var sample = Math.Abs((int)BitConverter.ToInt16(wav, offset));
+                    if (sample > peak) peak = sample;
+                }
+                Assert.True(peak > 300, $"Expected audible signal for {effect}#{variant}, peak was {peak}");
+                Assert.True(peak <= 32767, $"Expected unclipped signal for {effect}#{variant}");
+            }
+        }
+    }
+
+    [Fact]
+    public void Sprite_animation_timeline_loops_clamps_and_computes_frame_interval_and_natural_sort()
+    {
+        var staticTimeline = new DesktopPetSpriteClipTimeline([0.1], loop: true);
+        Assert.Null(staticTimeline.RecommendedIntervalMs);
+        Assert.Equal(0, staticTimeline.GetFrameIndex(5.0));
+
+        var loopTimeline = new DesktopPetSpriteClipTimeline([0.1, 0.1, 0.1], loop: true);
+        Assert.InRange(loopTimeline.RecommendedIntervalMs!.Value, 16, 45);
+        Assert.Equal(0, loopTimeline.GetFrameIndex(0.0));
+        Assert.Equal(1, loopTimeline.GetFrameIndex(0.12));
+        Assert.Equal(2, loopTimeline.GetFrameIndex(0.25));
+        Assert.Equal(0, loopTimeline.GetFrameIndex(0.32));
+
+        var oneShot = new DesktopPetSpriteClipTimeline([0.1, 0.1, 0.1], loop: false);
+        Assert.Equal(0, oneShot.GetFrameIndex(0.02));
+        Assert.Equal(2, oneShot.GetFrameIndex(0.99));
+
+        var names = new[] { "frame_10.png", "frame_2.png", "frame_1.png" };
+        Array.Sort(names, DesktopPetSpriteLoader.CompareNatural);
+        Assert.Equal(["frame_1.png", "frame_2.png", "frame_10.png"], names);
+
+        var motion = new DesktopPetMotionController(seed: 1);
+        Assert.False(motion.IsPokeActive);
+        Assert.False(motion.IsTypingActive);
+        Assert.False(motion.IsReplyActive);
+        motion.TriggerPokeBounce();
+        motion.TriggerTypingInput(2);
+        motion.TriggerIncomingMessagePop();
+        Assert.True(motion.IsPokeActive);
+        Assert.True(motion.IsTypingActive);
+        Assert.True(motion.IsReplyActive);
+        for (var i = 0; i < 40; i++) motion.Advance(0.05);
+        Assert.False(motion.IsPokeActive);
+        Assert.False(motion.IsTypingActive);
+        Assert.False(motion.IsReplyActive);
+    }
+
+    [Fact]
+    public async Task Sprite_loader_decodes_animated_gif_sprite_sheets_folder_packs_and_blocks_path_traversal()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), $"pry-sprite-test-{Guid.NewGuid():N}");
+        var packDir = Path.Combine(root, "pack");
+        var seqSourceDir = Path.Combine(root, "seq-source");
+        var customRoot = Path.Combine(root, "desktop-pets");
+        Directory.CreateDirectory(packDir);
+        Directory.CreateDirectory(seqSourceDir);
+        await File.WriteAllBytesAsync(Path.Combine(root, "outside.png"), Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="), token);
+
+        try
+        {
+            // 1. Path traversal must be rejected
+            Assert.Null(DesktopPetSpriteLoader.ResolveSafePath(packDir, "../outside.png", expectDirectory: false));
+
+            // 2. Real animated GIF multi-frame decoding
+            var realGif = Path.Combine(FindRepoRoot(), "src", "Pry.Resources", "Stickers", "pry_appear.gif");
+            Assert.True(File.Exists(realGif));
+            var gifFrames = DesktopPetSpriteLoader.DecodeImageFileRaw(realGif);
+            Assert.True(gifFrames.Count > 1, $"Expected animated GIF to decode multiple frames, got {gifFrames.Count}");
+            Assert.All(gifFrames, f =>
+            {
+                Assert.True(f.Width > 0 && f.Height > 0);
+                Assert.True(f.DurationSeconds >= 0.02);
+                Assert.Equal(f.Width * f.Height * 4, f.BgraPixels.Length);
+            });
+
+            // 3. Sprite sheet (2x2 grid of 8x8 tiles, FrameCount=3) slicing with distinct pixel colors
+            var sheetPath = Path.Combine(packDir, "sheet.png");
+            using (var bmp = new SkiaSharp.SKBitmap(16, 16, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul))
+            using (var canvas = new SkiaSharp.SKCanvas(bmp))
+            {
+                canvas.Clear(SkiaSharp.SKColors.Transparent);
+                using var p0 = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(255, 0, 0, 255) };
+                using var p1 = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(0, 255, 0, 255) };
+                using var p2 = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(0, 0, 255, 255) };
+                canvas.DrawRect(0, 0, 8, 8, p0);
+                canvas.DrawRect(8, 0, 8, 8, p1);
+                canvas.DrawRect(0, 8, 8, 8, p2);
+                using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+                using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                await File.WriteAllBytesAsync(sheetPath, data.ToArray(), token);
+            }
+
+            var sheetFrames = DesktopPetSpriteLoader.DecodeSpecRaw(packDir, new DesktopPetAnimationSpec
+            {
+                SpriteSheet = "sheet.png",
+                FrameWidth = 8,
+                FrameHeight = 8,
+                FrameCount = 3,
+                Columns = 2,
+                Fps = 10,
+                Loop = true
+            });
+            Assert.Equal(3, sheetFrames.Count);
+            Assert.All(sheetFrames, f => { Assert.Equal(8, f.Width); Assert.Equal(8, f.Height); });
+            // BGRA byte order check on center pixel of each tile: Red=(0,0,255,255), Green=(0,255,0,255), Blue=(255,0,0,255)
+            Assert.Equal(255, sheetFrames[0].BgraPixels[2]);
+            Assert.Equal(255, sheetFrames[1].BgraPixels[1]);
+            Assert.Equal(255, sheetFrames[2].BgraPixels[0]);
+
+            // 4. Folder sequence auto-import generates v2 pet.json and reloads cleanly
+            var onePx = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
+            await File.WriteAllBytesAsync(Path.Combine(seqSourceDir, "frame_1.png"), onePx, token);
+            await File.WriteAllBytesAsync(Path.Combine(seqSourceDir, "frame_2.png"), onePx, token);
+            await File.WriteAllBytesAsync(Path.Combine(seqSourceDir, "frame_10.png"), onePx, token);
+
+            var registry = new DesktopPetRegistry(customRoot);
+            var imported = await registry.ImportCustomPackFolderAsync(seqSourceDir, "逐帧小猫", token);
+            Assert.False(imported.IsBuiltIn);
+            Assert.Equal("逐帧小猫", imported.Name);
+            Assert.NotNull(imported.PackDirectory);
+            Assert.True(File.Exists(Path.Combine(imported.PackDirectory!, "pet.json")));
+
+            var reloaded = new DesktopPetRegistry(customRoot);
+            Assert.Equal(imported.Id, reloaded.Resolve(imported.Id).Descriptor.Id);
+            Assert.True(reloaded.DeleteCustomPack(imported.Id));
+
+            // 5. Bundled showcase sample animated pet (pry.chibi-sample) loads automatically and decodes multi-frame GIFs
+            var samplePackDir = Path.Combine(FindRepoRoot(), "src", "Pry.Resources", "DesktopPets", "pry-chibi-sample");
+            Assert.True(File.Exists(Path.Combine(samplePackDir, "pet.json")));
+            var bundledRegistry = new DesktopPetRegistry(customRoot, Path.GetDirectoryName(samplePackDir));
+            var sampleDesc = bundledRegistry.GetAllDescriptors().FirstOrDefault(d => d.Id == "pry.chibi-sample");
+            Assert.NotNull(sampleDesc);
+            Assert.True(sampleDesc!.IsBuiltIn);
+            Assert.False(bundledRegistry.DeleteCustomPack("pry.chibi-sample"));
+            Assert.True(DesktopPetSpriteLoader.DecodeImageFileRaw(Path.Combine(samplePackDir, "idle.gif")).Count > 1);
+            Assert.True(DesktopPetSpriteLoader.DecodeImageFileRaw(Path.Combine(samplePackDir, "cheer.gif")).Count > 1);
+            Assert.True(DesktopPetSpriteLoader.DecodeImageFileRaw(Path.Combine(samplePackDir, "angry.gif")).Count > 1);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Follow_up_draft_arms_send_chevron_even_while_pet_is_thinking()
+    {
+        var motion = new DesktopPetMotionController(seed: 7)
+        {
+            IsThinking = true,
+            HasDraftToSend = false
+        };
+        motion.SetMode(DesktopPetMode.ChatOpen);
+        for (var i = 0; i < 40; i++) motion.Advance(0.03);
+        Assert.True(motion.SendArmedProgress < 0.05);
+
+        // Once user starts typing an extra follow-up message while replying, star arms Send!
+        motion.HasDraftToSend = true;
+        for (var i = 0; i < 40; i++) motion.Advance(0.03);
+        Assert.True(motion.SendArmedProgress > 0.85);
+    }
+
+    [Fact]
+    public async Task Animated_gif_stickers_decode_all_frames_and_render_multi_frame_storyboard_png()
+    {
+        var stickersDir = Path.Combine(FindRepoRoot(), "src", "Pry.Resources", "Stickers");
+        foreach (var gifName in new[] { "pry_appear.gif", "pry_headpat.gif", "pry_magic.gif" })
+        {
+            var bytes = await File.ReadAllBytesAsync(Path.Combine(stickersDir, gifName), TestContext.Current.CancellationToken);
+            Assert.True(Pry.App.Services.DecodedImageAsset.HasAnimatedContainerHeader(bytes));
+
+            var frames = Pry.App.Services.DecodedImageAsset.DecodeAnimatedRaw(bytes, maxEdgePx: 200);
+            Assert.True(frames.Count > 1, $"Expected {gifName} to decode multiple animation frames, got {frames.Count}.");
+            Assert.Contains(frames, f => f.HasVisiblePixels);
+            Assert.All(frames, f =>
+            {
+                Assert.InRange(f.Width, 1, 200);
+                Assert.InRange(f.Height, 1, 200);
+                Assert.True(f.DurationMs >= 20);
+            });
+
+            var storyboard = Pry.App.Services.DecodedImageAsset.RenderGifStoryboardPng(bytes, tileEdgePx: 128);
+            Assert.NotNull(storyboard);
+            Assert.True(storyboard!.Length > 500);
+            // PNG magic bytes: 89 50 4E 47
+            Assert.Equal(0x89, storyboard[0]);
+            Assert.Equal((byte)'P', storyboard[1]);
+            Assert.Equal((byte)'N', storyboard[2]);
+            Assert.Equal((byte)'G', storyboard[3]);
+        }
+    }
+
     private static string FindRepoRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

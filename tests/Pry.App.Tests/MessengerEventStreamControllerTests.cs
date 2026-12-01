@@ -32,6 +32,17 @@ public sealed class MessengerEventStreamControllerTests
     }
 
     [Fact]
+    public async Task Conversation_changed_and_stream_resumed_also_refetch_history_and_rooms()
+    {
+        foreach (var type in new[] { "conversation.changed", "stream.resumed" })
+        {
+            var surface = new Surface();
+            await Create(surface, new Room()).HandleEventAsync(Event(type));
+            Assert.Equal(["history:room-7:7", "rooms"], surface.Calls);
+        }
+    }
+
+    [Fact]
     public async Task A_read_receipt_refreshes_the_room_list_without_re_reading_history()
     {
         var surface = new Surface();

@@ -106,8 +106,14 @@ public sealed record DesktopPetPreferences
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? PetId { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SoundEnabled { get; init; }
+
     [JsonIgnore]
     public bool IsExpandRight => string.Equals(ExpandDirection, "right", StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool IsSoundEnabled => SoundEnabled ?? true;
 }
 
 public sealed record ModelTuningPreferences
@@ -158,3 +164,6 @@ public sealed record ConversationFolder(string Id, string Name, DateTimeOffset C
 public sealed record MemoryRecord(long Id, string CharacterId, string Kind, string Summary,
     string Tags, double Importance, long? SourceMessageId, DateTimeOffset CreatedAt,
     DateTimeOffset? UpdatedAt = null, DateTimeOffset? LastUsedAt = null);
+
+/// <summary>完整提示词模式下的预设 User / Assistant 角色语气校准对话对。</summary>
+public sealed record CharacterPresetDialogue(string User, string Assistant);

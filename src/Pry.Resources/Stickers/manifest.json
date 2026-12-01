@@ -1,1 +1,1201 @@
-[]
+[
+    {
+        "id":  "pry_0_points",
+        "name":  "0分",
+        "file":  "pry_0_points.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "0分",
+                         "不及格",
+                         "差评",
+                         "无语吐槽"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_10_points",
+        "name":  "10分",
+        "file":  "pry_10_points.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "满分",
+                         "好评",
+                         "太棒了",
+                         "赞赏"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.8,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_wink",
+        "name":  "wink",
+        "file":  "pry_wink.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "眨眼",
+                         "俏皮",
+                         "得意",
+                         "卖萌"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_low_battery",
+        "name":  "低电量",
+        "file":  "pry_low_battery.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "疲惫",
+                         "没精神",
+                         "电量不足",
+                         "累瘫"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_stop",
+        "name":  "停",
+        "file":  "pry_stop.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "打住",
+                         "暂停",
+                         "制止",
+                         "别说了"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_appear",
+        "name":  "出现",
+        "file":  "pry_appear.gif",
+        "pack":  "普莱",
+        "motionDescription":  "从画面边缘突然探出头来挥手冒泡打招呼的动图",
+        "emotions":  [
+                         "突然出现",
+                         "打招呼",
+                         "冒泡",
+                         "探头"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "topic",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_cheer",
+        "name":  "加油",
+        "file":  "pry_cheer.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "加油",
+                         "打气",
+                         "鼓励",
+                         "元气满满"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.8,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_pitiful",
+        "name":  "可怜",
+        "file":  "pry_pitiful.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "委屈",
+                         "可怜巴巴",
+                         "求安慰",
+                         "撒娇"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_eat_melon",
+        "name":  "吃瓜",
+        "file":  "pry_eat_melon.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "吃瓜",
+                         "看戏",
+                         "好奇围观",
+                         "津津有味"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.5,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_blow_nose",
+        "name":  "吹手帕",
+        "file":  "pry_blow_nose.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "擦鼻涕",
+                         "感动",
+                         "哭唧唧",
+                         "委屈"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_daze_1",
+        "name":  "呆1",
+        "file":  "pry_daze_1.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "发呆",
+                         "放空",
+                         "呆滞",
+                         "懵"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.4,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_daze_2",
+        "name":  "呆2",
+        "file":  "pry_daze_2.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "愣住",
+                         "呆萌",
+                         "大脑宕机",
+                         "慢半拍"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.5,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_cry",
+        "name":  "哭",
+        "file":  "pry_cry.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "难过",
+                         "哭泣",
+                         "伤心",
+                         "眼泪汪汪"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.8,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_sing",
+        "name":  "唱歌",
+        "file":  "pry_sing.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "唱歌",
+                         "开心哼歌",
+                         "心情好",
+                         "悠闲"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "topic",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_sunglasses",
+        "name":  "墨镜",
+        "file":  "pry_sunglasses.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "装酷",
+                         "得意",
+                         "帅气",
+                         "自信满满"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_threat_1",
+        "name":  "威胁1",
+        "file":  "pry_threat_1.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "威胁",
+                         "盯住你",
+                         "警告",
+                         "傲娇生气"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_threat_2",
+        "name":  "威胁2",
+        "file":  "pry_threat_2.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "凶巴巴",
+                         "恐吓",
+                         "气鼓鼓",
+                         "别惹我"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.8,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_scared_1",
+        "name":  "害怕1",
+        "file":  "pry_scared_1.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "害怕",
+                         "发抖",
+                         "瑟瑟发抖",
+                         "紧张"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_scared_2",
+        "name":  "害怕2",
+        "file":  "pry_scared_2.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "惊恐",
+                         "躲起来",
+                         "胆怯",
+                         "不敢看"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.8,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_scared_3",
+        "name":  "害怕3",
+        "file":  "pry_scared_3.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "吓坏了",
+                         "惊吓",
+                         "慌张",
+                         "害怕"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.8,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_shy",
+        "name":  "害羞",
+        "file":  "pry_shy.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "害羞",
+                         "不好意思",
+                         "扭捏",
+                         "傲娇脸红"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_clown",
+        "name":  "小丑",
+        "file":  "pry_clown.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "小丑",
+                         "自嘲",
+                         "尴尬",
+                         "破防"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_cheers",
+        "name":  "干杯",
+        "file":  "pry_cheers.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "干杯",
+                         "庆祝",
+                         "开心碰杯",
+                         "敬你一杯"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_celebrate",
+        "name":  "庆祝",
+        "file":  "pry_celebrate.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "庆祝",
+                         "撒花",
+                         "欢呼",
+                         "太好啦"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.85,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_thinking",
+        "name":  "思考",
+        "file":  "pry_thinking.gif",
+        "pack":  "普莱",
+        "motionDescription":  "托着下巴眼神转动、认真沉思琢磨的动图",
+        "emotions":  [
+                         "思考",
+                         "沉思",
+                         "琢磨",
+                         "认真想"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.5,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_panic",
+        "name":  "惊慌",
+        "file":  "pry_panic.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "惊慌",
+                         "手足无措",
+                         "慌乱",
+                         "糟糕"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.8,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_surprised",
+        "name":  "惊讶",
+        "file":  "pry_surprised.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "惊讶",
+                         "吃惊",
+                         "意外",
+                         "哇哦"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_angry",
+        "name":  "愤怒",
+        "file":  "pry_angry.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "生气",
+                         "愤怒",
+                         "气呼呼",
+                         "火大"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.85,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_shake_head",
+        "name":  "摇头",
+        "file":  "pry_shake_head.gif",
+        "pack":  "普莱",
+        "motionDescription":  "左右快速晃动脑袋连连摇头的动图",
+        "emotions":  [
+                         "摇头",
+                         "拒绝",
+                         "不行",
+                         "否认"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.5,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_headpat",
+        "name":  "摸头",
+        "file":  "pry_headpat.gif",
+        "pack":  "普莱",
+        "motionDescription":  "伸手轻轻拍抚并来回摸头安慰的动图",
+        "emotions":  [
+                         "摸摸头",
+                         "安慰",
+                         "宠溺",
+                         "乖乖"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_speechless",
+        "name":  "无语",
+        "file":  "pry_speechless.gif",
+        "pack":  "普莱",
+        "motionDescription":  "眼珠翻起、表情僵住一脸无语吐槽的动图",
+        "emotions":  [
+                         "无语",
+                         "翻白眼",
+                         "无奈",
+                         "一言难尽"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_dizzy",
+        "name":  "晕",
+        "file":  "pry_dizzy.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "晕头转向",
+                         "头晕",
+                         "迷糊",
+                         "听懵了"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_expectant",
+        "name":  "期待",
+        "file":  "pry_expectant.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "期待",
+                         "星星眼",
+                         "满怀期待",
+                         "好奇"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_sweat",
+        "name":  "汗",
+        "file":  "pry_sweat.gif",
+        "pack":  "普莱",
+        "motionDescription":  "额头不断冒冷汗、略显慌张尴尬的动图",
+        "emotions":  [
+                         "流汗",
+                         "尴尬",
+                         "擦汗",
+                         "有点慌"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_nod",
+        "name":  "点头",
+        "file":  "pry_nod.gif",
+        "pack":  "普莱",
+        "motionDescription":  "连连上下点着小脑袋认真同意倾听的动图",
+        "emotions":  [
+                         "点头",
+                         "同意",
+                         "认真在听",
+                         "嗯嗯"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.5,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_brain_burn",
+        "name":  "烧脑思考",
+        "file":  "pry_brain_burn.gif",
+        "pack":  "普莱",
+        "motionDescription":  "头顶高速运转冒烟、疯狂烧脑思考的动图",
+        "emotions":  [
+                         "烧脑",
+                         "高速运转",
+                         "苦思冥想",
+                         "CPU冒烟"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.8,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_phone",
+        "name":  "玩手机",
+        "file":  "pry_phone.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "玩手机",
+                         "摸鱼",
+                         "刷消息",
+                         "悠闲"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.4,
+        "enabled":  true,
+        "interactionRole":  "topic",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_sick",
+        "name":  "生病",
+        "file":  "pry_sick.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "生病",
+                         "不舒服",
+                         "发烧",
+                         "虚弱"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_question",
+        "name":  "疑问",
+        "file":  "pry_question.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "疑问",
+                         "困惑",
+                         "问号",
+                         "不太懂"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.5,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_pain",
+        "name":  "痛",
+        "file":  "pry_pain.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "好痛",
+                         "受伤",
+                         "惨兮兮",
+                         "哎哟"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.75,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_sleep",
+        "name":  "睡觉",
+        "file":  "pry_sleep.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "睡觉",
+                         "晚安",
+                         "犯困",
+                         "呼呼大睡"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.4,
+        "enabled":  true,
+        "interactionRole":  "topic",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_gift",
+        "name":  "礼物",
+        "file":  "pry_gift.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "送礼物",
+                         "惊喜",
+                         "心意",
+                         "收下吧"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "topic",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_smile",
+        "name":  "笑",
+        "file":  "pry_smile.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "开心",
+                         "微笑",
+                         "高兴",
+                         "笑眯眯"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.65,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_feed_me",
+        "name":  "给我吃点",
+        "file":  "pry_feed_me.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "饿了",
+                         "求投喂",
+                         "想吃",
+                         "给我吃点"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "topic",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_blush",
+        "name":  "脸红",
+        "file":  "pry_blush.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "脸红",
+                         "心动",
+                         "害羞",
+                         "局促"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_tea",
+        "name":  "茶",
+        "file":  "pry_tea.gif",
+        "pack":  "普莱",
+        "motionDescription":  "悠闲端起茶杯慢慢吹气喝茶围观的动图",
+        "emotions":  [
+                         "喝茶",
+                         "淡定围观",
+                         "悠闲",
+                         "慢聊"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.4,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_take_notes",
+        "name":  "记录",
+        "file":  "pry_take_notes.gif",
+        "pack":  "普莱",
+        "motionDescription":  "拿出小本本和笔飞快低头记笔记记仇的动图",
+        "emotions":  [
+                         "记笔记",
+                         "认真记下",
+                         "记仇",
+                         "小本本"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.55,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_shocked",
+        "name":  "震惊",
+        "file":  "pry_shocked.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "震惊",
+                         "大吃一惊",
+                         "瞳孔地震",
+                         "难以置信"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.9,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_mute",
+        "name":  "静音",
+        "file":  "pry_mute.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "闭嘴",
+                         "安静",
+                         "嘘",
+                         "静音"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_drool",
+        "name":  "馋",
+        "file":  "pry_drool.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "嘴馋",
+                         "流口水",
+                         "好想吃",
+                         "眼馋"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_magic",
+        "name":  "魔法",
+        "file":  "pry_magic.gif",
+        "pack":  "普莱",
+        "motionDescription":  "举起手施展亮闪闪猫娘魔法特效的动图",
+        "emotions":  [
+                         "施法",
+                         "魔法",
+                         "亮闪闪",
+                         "猫娘魔法"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.75,
+        "enabled":  true,
+        "interactionRole":  "topic",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_thumbs_up",
+        "name":  "点赞",
+        "file":  "pry_thumbs_up.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "点赞",
+                         "棒",
+                         "认可",
+                         "好主意"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "backchannel",
+        "likelyBackchannel":  true
+    },
+    {
+        "id":  "pry_thumbs_down",
+        "name":  "点踩",
+        "file":  "pry_thumbs_down.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "点踩",
+                         "不赞同",
+                         "差评",
+                         "不行"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.6,
+        "enabled":  true,
+        "interactionRole":  "reaction",
+        "likelyBackchannel":  false
+    },
+    {
+        "id":  "pry_idea",
+        "name":  "灵光一闪",
+        "file":  "pry_idea.png",
+        "pack":  "普莱",
+        "emotions":  [
+                         "灵光一闪",
+                         "想到好点子",
+                         "恍然大悟",
+                         "有主意了"
+                     ],
+        "situations":  [
+
+                       ],
+        "avoidWhen":  [
+
+                      ],
+        "intensity":  0.7,
+        "enabled":  true,
+        "interactionRole":  "topic",
+        "likelyBackchannel":  true
+    }
+]

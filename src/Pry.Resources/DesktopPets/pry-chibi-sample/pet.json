@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "id": "pry.chibi-sample",
+  "name": "普莱 · Q版猫娘范例（逐帧动图）",
+  "description": "官方逐帧动画桌宠范例：待机晃悠、展开聊天/收到回复时加油打气、双击戳一戳或拖拽时会气鼓鼓。",
+  "author": "LemPhyth（范例桌宠）",
+  "accentColor": "#B17AE0",
+  "idleImage": "idle_static.png",
+  "enableProceduralMotion": false,
+  "pixelArt": false,
+  "renderSize": 124,
+  "offsetX": 0,
+  "offsetY": 2,
+  "flipOnExpandRight": false,
+  "showSendArrow": true,
+  "animations": {
+    "idle":     { "image": "idle.gif",  "loop": true },
+    "hover":    { "image": "idle.gif",  "loop": true },
+    "chat":     { "image": "cheer.gif", "loop": true },
+    "typing":   { "image": "cheer.gif", "loop": true },
+    "thinking": { "image": "cheer.gif", "loop": true },
+    "reply":    { "image": "cheer.gif", "loop": true },
+    "poke":     { "image": "angry.gif", "loop": true },
+    "drag":     { "image": "angry.gif", "loop": true }
+  }
+}

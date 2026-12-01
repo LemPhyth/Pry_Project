@@ -33,6 +33,48 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
         return SaveCharacterAsync(id, request, creating: false, token);
     }
 
+    public async Task<CharacterResponse> RestorePresetCharacterAsync(RestorePresetCharacterRequest? request, CancellationToken token)
+    {
+        using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
+        await _gate.WaitAsync(token);
+        try
+        {
+            var preset = await runtime.LoadBuiltInPresetCharacterAsync(token);
+            var existing = runtime.Characters.FirstOrDefault(x => x.Id == preset.Id);
+            var resetIfExists = request?.ResetIfExists == true;
+            if (existing is not null && !resetIfExists) return ToResponse(existing);
+
+            var overridePath = Path.Combine(CharacterDirectory, preset.Id + ".json");
+            var legacyPath = Path.Combine(DataDirectory, "character.json");
+            await sessions.ReconfigureAsync(async ct =>
+            {
+                if (File.Exists(overridePath)) File.Delete(overridePath);
+                if (File.Exists(legacyPath))
+                {
+                    try
+                    {
+                        var legacy = await JsonConfiguration.LoadAsync<CharacterDefinition>(legacyPath, ct);
+                        if (string.Equals(legacy.Id, preset.Id, StringComparison.Ordinal)) File.Delete(legacyPath);
+                    }
+                    catch { }
+                }
+                if (runtime.Preferences.DismissedBuiltInCharacterIds.Contains(preset.Id, StringComparer.Ordinal))
+                {
+                    var remaining = runtime.Preferences.DismissedBuiltInCharacterIds
+                        .Where(x => !string.Equals(x, preset.Id, StringComparison.Ordinal))
+                        .ToArray();
+                    await JsonConfiguration.SaveAsync(PreferencesPath,
+                        runtime.Preferences with { DismissedBuiltInCharacterIds = remaining }, ct);
+                }
+                await runtime.RefreshContentAsync(ct);
+                if (engine?.IsNarrator == true && engine.ProposalVersion == 2 && narrative is not null)
+                    await narrative.EnsureCharacterContinuityAsync(preset.Id, ct);
+            }, token);
+            return ToResponse(FindCharacter(preset.Id));
+        }
+        finally { _gate.Release(); }
+    }
+
     public async Task DeleteCharacterAsync(string id, CancellationToken token)
     {
         using var operation = operations is null ? null : await operations.EnterForegroundAsync(token);
@@ -40,9 +82,12 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
         try
         {
             ValidateId(id); _ = FindCharacter(id);
+            var builtIn = await runtime.LoadBuiltInPresetCharacterAsync(token);
+            var isBuiltIn = string.Equals(id, builtIn.Id, StringComparison.Ordinal);
             var path = Path.Combine(CharacterDirectory, id + ".json");
-            if (!File.Exists(path))
-                throw new ResourceConflictException("character", id, "内置角色卡不能删除，可以创建或编辑自定义角色卡。");
+            var hasOverrideFile = File.Exists(path);
+            if (!hasOverrideFile && !isBuiltIn)
+                throw new ResourceConflictException("character", id, "找不到对应的角色卡文件。");
             // 学习状态故意不在这条 EXISTS 里：它一存在就永远存在，加进判定等于把角色卡变成删不掉。
             // 它的处理方式是跟着卡片一起清掉（下面 learning.PurgeAsync 那一步），不是拦住删除。
             if (await database.CharacterHasReferencesAsync(id, token))
@@ -51,11 +96,24 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
             var fallback = runtime.Characters.FirstOrDefault(x => x.Id != id)?.Id;
             if (fallback is null)
                 throw new ResourceConflictException("character", id, "至少需要保留一张可用角色卡。");
-            var backup = path + $".deleting-{Guid.NewGuid():N}";
+            var backup = hasOverrideFile ? path + $".deleting-{Guid.NewGuid():N}" : null;
+            var legacyPath = Path.Combine(DataDirectory, "character.json");
+            string? legacyBackup = null;
+            if (isBuiltIn && File.Exists(legacyPath))
+            {
+                try
+                {
+                    var legacy = await JsonConfiguration.LoadAsync<CharacterDefinition>(legacyPath, token);
+                    if (string.Equals(legacy.Id, id, StringComparison.Ordinal))
+                        legacyBackup = legacyPath + $".deleting-{Guid.NewGuid():N}";
+                }
+                catch { }
+            }
             var interactionPath = interactionProfiles?.GetOverridePath(id);
             var interactionBackup = interactionPath is not null && File.Exists(interactionPath)
                 ? interactionPath + $".deleting-{Guid.NewGuid():N}" : null;
-            File.Move(path, backup);
+            if (backup is not null) File.Move(path, backup);
+            if (legacyBackup is not null) File.Move(legacyPath, legacyBackup);
             if (interactionBackup is not null) File.Move(interactionPath!, interactionBackup);
             try
             {
@@ -66,17 +124,33 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
                 await learning.PurgeAsync(id, token);
                 await sessions.ReconfigureAsync(async ct =>
                 {
-                    if (runtime.Preferences.SelectedCharacterId == id)
-                        await JsonConfiguration.SaveAsync(PreferencesPath,
-                            runtime.Preferences with { SelectedCharacterId = fallback }, ct);
+                    var updatedPrefs = runtime.Preferences;
+                    var prefsChanged = false;
+                    if (updatedPrefs.SelectedCharacterId == id)
+                    {
+                        updatedPrefs = updatedPrefs with { SelectedCharacterId = fallback };
+                        prefsChanged = true;
+                    }
+                    if (isBuiltIn && !updatedPrefs.DismissedBuiltInCharacterIds.Contains(id, StringComparer.Ordinal))
+                    {
+                        updatedPrefs = updatedPrefs with
+                        {
+                            DismissedBuiltInCharacterIds = [.. updatedPrefs.DismissedBuiltInCharacterIds, id]
+                        };
+                        prefsChanged = true;
+                    }
+                    if (prefsChanged)
+                        await JsonConfiguration.SaveAsync(PreferencesPath, updatedPrefs, ct);
                     await runtime.RefreshContentAsync(ct);
                 }, token);
-                File.Delete(backup);
-                if (interactionBackup is not null) File.Delete(interactionBackup);
+                if (backup is not null && File.Exists(backup)) File.Delete(backup);
+                if (legacyBackup is not null && File.Exists(legacyBackup)) File.Delete(legacyBackup);
+                if (interactionBackup is not null && File.Exists(interactionBackup)) File.Delete(interactionBackup);
             }
             catch
             {
-                if (File.Exists(backup) && !File.Exists(path)) File.Move(backup, path);
+                if (backup is not null && File.Exists(backup) && !File.Exists(path)) File.Move(backup, path);
+                if (legacyBackup is not null && File.Exists(legacyBackup) && !File.Exists(legacyPath)) File.Move(legacyBackup, legacyPath);
                 if (interactionBackup is not null && File.Exists(interactionBackup) && !File.Exists(interactionPath!))
                     File.Move(interactionBackup, interactionPath!);
                 throw;
@@ -380,7 +454,7 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
         {
             ValidateId(id);
             var existing = creating ? null : FindCharacter(id);
-            string? avatarPath = request.ClearAvatar ? null : existing?.AvatarPath;
+            string? avatarPath = request.ClearAvatar ? null : NormalizePersistedAvatarPath(existing?.AvatarPath);
             if (request.AvatarMediaId is not null)
             {
                 var asset = await media.ResolveAsync(request.AvatarMediaId, token);
@@ -393,12 +467,17 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
                 Name = ContractValidation.Required(request.Name, "name", 100),
                 CardName = ContractValidation.Required(request.CardName, "cardName", 150),
                 UserName = string.IsNullOrWhiteSpace(request.UserName) ? "你" : Limit(request.UserName, "userName", 100),
-                Identity = Limit(request.Identity, "identity", 10_000), Personality = Limit(request.Personality, "personality", 10_000),
+                Identity = Limit(request.Identity, "identity", 10_000),
+                Relationship = Limit(request.Relationship, "relationship", 5_000),
+                Personality = Limit(request.Personality, "personality", 10_000),
+                HobbiesAndHabits = Limit(request.HobbiesAndHabits, "hobbiesAndHabits", 5_000),
                 SpeechStyle = Limit(request.SpeechStyle, "speechStyle", 5_000),
                 BehavioralRules = CleanLines(request.BehavioralRules, "behavioralRules"),
                 WorldFacts = CleanLines(request.WorldFacts, "worldFacts"), InitialState = request.InitialState ?? new RuntimeState(),
                 Greeting = string.IsNullOrWhiteSpace(request.Greeting) ? "你好。" : Limit(request.Greeting, "greeting", 2_000),
-                PromptMode = request.PromptMode, LegacySystemPrompt = Limit(request.LegacySystemPrompt, "legacySystemPrompt", 30_000),
+                PromptMode = request.PromptMode,
+                LegacySystemPrompt = Limit(request.LegacySystemPrompt, "legacySystemPrompt", 30_000),
+                LegacyPresetDialogues = CleanPresetDialogues(request.LegacyPresetDialogues),
                 AvatarPath = avatarPath, AvatarDisplay = ValidateDisplay(request.AvatarDisplay ?? existing?.AvatarDisplay ?? new ImageDisplayPreferences())
             };
             try { JsonConfiguration.Validate(character); }
@@ -415,6 +494,16 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
         finally { _gate.Release(); }
     }
 
+    private string? NormalizePersistedAvatarPath(string? avatarPath)
+    {
+        if (string.IsNullOrWhiteSpace(avatarPath) || !Path.IsPathRooted(avatarPath)) return avatarPath;
+        var resourceRoot = Path.GetFullPath(runtime.ResourceDirectory);
+        var full = Path.GetFullPath(avatarPath);
+        return full.StartsWith(resourceRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            ? Path.GetRelativePath(resourceRoot, full).Replace('\\', '/')
+            : avatarPath;
+    }
+
     private CharacterDefinition FindCharacter(string id)
     {
         ValidateId(id);
@@ -423,11 +512,34 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
 
     private CharacterSummaryResponse ToSummary(CharacterDefinition value) => new(value.Id, value.Name, value.CardName,
         string.IsNullOrWhiteSpace(value.AvatarPath) ? null : $"/api/v1/characters/{value.Id}/avatar",
-        value.Id == runtime.Preferences.SelectedCharacterId);
+        value.Id == runtime.Preferences.SelectedCharacterId) { PromptMode = value.PromptMode };
     private static CharacterResponse ToResponse(CharacterDefinition value) => new(value.SchemaVersion, value.Id, value.Name,
         value.CardName, value.UserName, value.Identity, value.Personality, value.SpeechStyle, value.BehavioralRules,
         value.WorldFacts, value.InitialState, value.Greeting, value.PromptMode, value.LegacySystemPrompt,
-        string.IsNullOrWhiteSpace(value.AvatarPath) ? null : $"/api/v1/characters/{value.Id}/avatar", value.AvatarDisplay);
+        string.IsNullOrWhiteSpace(value.AvatarPath) ? null : $"/api/v1/characters/{value.Id}/avatar", value.AvatarDisplay)
+    {
+        Relationship = value.Relationship,
+        HobbiesAndHabits = value.HobbiesAndHabits,
+        LegacyPresetDialogues = value.LegacyPresetDialogues
+    };
+
+    private static IReadOnlyList<CharacterPresetDialogue> CleanPresetDialogues(IReadOnlyList<CharacterPresetDialogue>? values)
+    {
+        if (values is null || values.Count == 0) return [];
+        var result = new List<CharacterPresetDialogue>(Math.Min(values.Count, 12));
+        foreach (var item in values)
+        {
+            if (item is null) continue;
+            var user = (item.User ?? "").Trim();
+            var assistant = (item.Assistant ?? "").Trim();
+            if (user.Length == 0 && assistant.Length == 0) continue;
+            if (user.Length > 4000) throw new ApiValidationException("legacyPresetDialogues.user", "单条预设 User 对话不能超过 4000 字符");
+            if (assistant.Length > 4000) throw new ApiValidationException("legacyPresetDialogues.assistant", "单条预设 Assistant 对话不能超过 4000 字符");
+            result.Add(new CharacterPresetDialogue(user, assistant));
+            if (result.Count >= 12) break;
+        }
+        return result;
+    }
 
     private static ClientPreferencesResponse ToResponse(UserPreferences value) => new(value.SelectedCharacterId,
         value.ActiveConversationId, value.ActiveModelId, value.ActiveVisionModelId, value.ActiveSpeechModelId,
@@ -835,7 +947,7 @@ public sealed partial class ConfigurationApplicationService(IConfiguration confi
         return value;
     }
 
-    private string DataDirectory => Path.GetFullPath(configuration["Pry:DataDirectory"] ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PryCompanion"));
+    private string DataDirectory => RuntimeDescriptorService.ResolveDataDirectory(configuration);
     private string CharacterDirectory => Path.Combine(DataDirectory, "characters");
     private string PreferencesPath => Path.Combine(DataDirectory, "preferences.json");
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")] private static partial Regex SafeId();
